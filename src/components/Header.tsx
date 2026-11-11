@@ -7,16 +7,19 @@ import {
   HelpCircle,
   Download,
   RotateCcw,
-  Sparkles,
-  Wifi,
-  WifiOff,
   MoreVertical,
-  Keyboard,
   XCircle,
   CheckCircle2,
   WrapText,
+  Undo2,
+  Redo2,
+  MessageSquareCode,
+  ArrowRightToLine,
+  ArrowLeftToLine,
+  Columns,
+  Sparkles,
+  Maximize2,
 } from 'lucide-react';
-import { usePWAInstall } from './usePWAInstall';
 
 interface HeaderProps {
   onOpenPreview: () => void;
@@ -30,12 +33,23 @@ interface HeaderProps {
   onExportProject: () => void;
   onResetProject: () => void;
   isOnline: boolean;
-  showShortcuts: boolean;
-  onToggleShortcuts: () => void;
   errorCount: number;
   onOpenErrorFinder: () => void;
   wordWrap: boolean;
   onToggleWordWrap: () => void;
+  // Shortcut keys callbacks placed in navbar
+  onInsertText: (text: string, cursorOffsetDelta?: number) => void;
+  onTab: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onToggleComment: () => void;
+  onIndent: () => void;
+  onOutdent: () => void;
+  // Side panel toggles
+  showLivePreview: boolean;
+  onToggleLivePreview: () => void;
+  showLeftSuggestions: boolean;
+  onToggleLeftSuggestions: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -50,43 +64,221 @@ export const Header: React.FC<HeaderProps> = ({
   onExportProject,
   onResetProject,
   isOnline,
-  showShortcuts,
-  onToggleShortcuts,
   errorCount,
   onOpenErrorFinder,
   wordWrap,
   onToggleWordWrap,
+  onInsertText,
+  onTab,
+  onUndo,
+  onRedo,
+  onToggleComment,
+  onIndent,
+  onOutdent,
+  showLivePreview,
+  onToggleLivePreview,
+  showLeftSuggestions,
+  onToggleLeftSuggestions,
 }) => {
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const isDark = theme === 'dark';
 
+  const quickKeys = [
+    { label: '<', insert: '<' },
+    { label: '>', insert: '>' },
+    { label: '/', insert: '/' },
+    { label: '{', insert: '{}', delta: -1 },
+    { label: '}', insert: '}' },
+    { label: '(', insert: '()', delta: -1 },
+    { label: ')', insert: ')' },
+    { label: '[', insert: '[]', delta: -1 },
+    { label: ']', insert: ']' },
+    { label: '"', insert: '""', delta: -1 },
+    { label: "'", insert: "''", delta: -1 },
+    { label: '=', insert: '=' },
+    { label: ';', insert: ';' },
+    { label: ':', insert: ':' },
+    { label: '!', insert: '!' },
+    { label: '$', insert: '$' },
+    { label: '.', insert: '.' },
+    { label: '#', insert: '#' },
+    { label: '-', insert: '-' },
+  ];
+
+  const handleKeyClick = (insert: string, delta?: number) => {
+    if (typeof window !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate(10);
+      } catch {
+        // Ignore
+      }
+    }
+    onInsertText(insert, delta);
+  };
+
   return (
     <header
-      className={`h-12 px-2 flex items-center justify-between border-b select-none z-20 shrink-0 ${
+      className={`h-12 px-2 flex items-center justify-between border-b select-none z-20 shrink-0 gap-2 ${
         isDark ? 'bg-neutral-900 border-neutral-800 text-white' : 'bg-neutral-100 border-neutral-200 text-neutral-900'
       }`}
     >
-      {/* Brand & Status */}
+      {/* Brand */}
       <div className="flex items-center gap-1.5 shrink-0">
         <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center text-white font-bold text-[10px] shadow-xs">
           &lt;/&gt;
         </div>
-        <div className="flex flex-col">
-          <div className="flex items-center gap-1">
-            <span className="font-bold text-xs tracking-tight leading-none">PocketCode</span>
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                isOnline ? 'bg-emerald-500' : 'bg-amber-400'
-              }`}
-              title={isOnline ? 'Online / Cached' : 'Airplane Mode Offline'}
-            />
-          </div>
-        </div>
+        <span className="font-bold text-xs tracking-tight hidden sm:inline">PocketCode</span>
       </div>
 
-      {/* Center / Action Buttons */}
-      <div className="flex items-center gap-1">
+      {/* Center Navbar: Quick Shortcut Keys Strip (Undo, Redo, Tab, Comment, Symbols) */}
+      <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+        {/* Undo */}
+        <button
+          onClick={onUndo}
+          className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 border transition active:scale-95 ${
+            isDark
+              ? 'bg-neutral-800/90 border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-700'
+              : 'bg-white border-neutral-200 text-neutral-700 hover:text-black hover:bg-neutral-50 shadow-2xs'
+          }`}
+          title="Undo"
+          aria-label="Undo edit"
+        >
+          <Undo2 className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Redo */}
+        <button
+          onClick={onRedo}
+          className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 border transition active:scale-95 ${
+            isDark
+              ? 'bg-neutral-800/90 border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-700'
+              : 'bg-white border-neutral-200 text-neutral-700 hover:text-black hover:bg-neutral-50 shadow-2xs'
+          }`}
+          title="Redo"
+          aria-label="Redo edit"
+        >
+          <Redo2 className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Tab Key */}
+        <button
+          onClick={onTab}
+          className={`h-7 px-2 rounded-md flex items-center justify-center shrink-0 border font-mono text-[11px] font-bold transition active:scale-95 ${
+            isDark
+              ? 'bg-sky-500/20 border-sky-500/40 text-sky-300 hover:bg-sky-500/30'
+              : 'bg-sky-100 border-sky-300 text-sky-800 hover:bg-sky-200'
+          }`}
+          title="Tab / Next Placeholder"
+          aria-label="Tab key"
+        >
+          Tab ⇥
+        </button>
+
+        {/* Comment */}
+        <button
+          onClick={onToggleComment}
+          className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 border transition active:scale-95 ${
+            isDark
+              ? 'bg-neutral-800/90 border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-700'
+              : 'bg-white border-neutral-200 text-neutral-700 hover:text-black hover:bg-neutral-50 shadow-2xs'
+          }`}
+          title="Toggle Comment (//)"
+          aria-label="Toggle comment"
+        >
+          <MessageSquareCode className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Outdent & Indent */}
+        <button
+          onClick={onOutdent}
+          className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 border transition active:scale-95 ${
+            isDark
+              ? 'bg-neutral-800/90 border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-700'
+              : 'bg-white border-neutral-200 text-neutral-700 hover:text-black hover:bg-neutral-50 shadow-2xs'
+          }`}
+          title="Outdent"
+          aria-label="Outdent line"
+        >
+          <ArrowLeftToLine className="w-3 h-3" />
+        </button>
+        <button
+          onClick={onIndent}
+          className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 border transition active:scale-95 ${
+            isDark
+              ? 'bg-neutral-800/90 border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-700'
+              : 'bg-white border-neutral-200 text-neutral-700 hover:text-black hover:bg-neutral-50 shadow-2xs'
+          }`}
+          title="Indent"
+          aria-label="Indent line"
+        >
+          <ArrowRightToLine className="w-3 h-3" />
+        </button>
+
+        <div className={`w-[1px] h-5 mx-0.5 shrink-0 ${isDark ? 'bg-neutral-800' : 'bg-neutral-300'}`} />
+
+        {/* Symbol Keys */}
+        {quickKeys.map((item) => (
+          <button
+            key={item.label}
+            onClick={() => handleKeyClick(item.insert, item.delta)}
+            className={`min-w-[28px] h-7 px-1.5 rounded-md flex items-center justify-center shrink-0 border font-mono text-xs font-semibold transition active:scale-95 ${
+              isDark
+                ? 'bg-neutral-800/80 border-neutral-700 text-neutral-200 hover:bg-neutral-700 hover:text-white'
+                : 'bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-100 hover:text-black shadow-2xs'
+            }`}
+            aria-label={`Insert ${item.label}`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Right Action Buttons */}
+      <div className="flex items-center gap-1 shrink-0">
+        {/* Toggle Left Suggestions Panel */}
+        <button
+          onClick={onToggleLeftSuggestions}
+          className={`h-7 px-1.5 rounded-md flex items-center gap-1 text-xs transition active:scale-95 shrink-0 ${
+            showLeftSuggestions
+              ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40'
+              : isDark
+              ? 'text-neutral-400 hover:text-white hover:bg-neutral-800'
+              : 'text-neutral-600 hover:text-black hover:bg-neutral-200'
+          }`}
+          title={showLeftSuggestions ? 'Hide Left Suggestions Box' : 'Show Left Suggestions Box'}
+          aria-label="Toggle suggestions column"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Toggle Side Live Preview Panel (The Right Box) */}
+        <button
+          onClick={onToggleLivePreview}
+          className={`h-7 px-2 rounded-md flex items-center gap-1 text-xs font-semibold transition active:scale-95 shrink-0 ${
+            showLivePreview
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : isDark
+              ? 'text-neutral-300 bg-neutral-800 hover:text-white hover:bg-neutral-700 border border-neutral-700'
+              : 'text-neutral-700 bg-neutral-200 hover:text-black hover:bg-neutral-300 border border-neutral-300'
+          }`}
+          title={showLivePreview ? 'Hide Side Live Preview' : 'Show Side Live Preview'}
+          aria-label="Toggle side live preview"
+        >
+          <Columns className="w-3 h-3" />
+          <span className="hidden sm:inline">Live</span>
+        </button>
+
+        {/* Fullscreen Preview Button */}
+        <button
+          onClick={onOpenPreview}
+          className="h-7 px-2 rounded-md bg-emerald-700 hover:bg-emerald-600 active:scale-95 text-white font-semibold text-xs flex items-center gap-1 shadow-xs transition touch-manipulation shrink-0"
+          title="Open Fullscreen Preview Modal"
+          aria-label="Full preview"
+        >
+          <Play className="w-3 h-3 fill-current" />
+          <span className="hidden md:inline">Full</span>
+        </button>
+
         {/* Error Finder Indicator Button */}
         <button
           onClick={onOpenErrorFinder}
@@ -104,20 +296,8 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="font-bold text-[11px]">{errorCount}</span>
             </>
           ) : (
-            <>
-              <CheckCircle2 className="w-3.5 h-3.5" />
-            </>
+            <CheckCircle2 className="w-3.5 h-3.5" />
           )}
-        </button>
-
-        {/* Run / Preview Button */}
-        <button
-          onClick={onOpenPreview}
-          className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-semibold text-xs flex items-center gap-1 shadow-xs transition touch-manipulation shrink-0"
-          title="Run Code in Sandbox Preview"
-        >
-          <Play className="w-3 h-3 fill-current" />
-          <span>Preview</span>
         </button>
 
         {/* Find & Replace */}
@@ -146,7 +326,7 @@ export const Header: React.FC<HeaderProps> = ({
               ? 'text-neutral-400 hover:text-white hover:bg-neutral-800'
               : 'text-neutral-500 hover:text-black hover:bg-neutral-200'
           }`}
-          title={wordWrap ? 'Word Wrap: ON (click to disable)' : 'Word Wrap: OFF (click to enable)'}
+          title={wordWrap ? 'Word Wrap: ON' : 'Word Wrap: OFF'}
           aria-label={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}
         >
           <WrapText className="w-3.5 h-3.5" />
@@ -154,7 +334,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Font Size - and + */}
         <div
-          className={`flex items-center rounded-md border text-xs font-mono px-0.5 h-7 shrink-0 ${
+          className={`hidden sm:flex items-center rounded-md border text-xs font-mono px-0.5 h-7 shrink-0 ${
             isDark ? 'bg-neutral-800 border-neutral-700' : 'bg-white border-neutral-300'
           }`}
         >
@@ -191,34 +371,6 @@ export const Header: React.FC<HeaderProps> = ({
           {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
         </button>
 
-        {/* Toggle Shortcuts Bar Button */}
-        <button
-          onClick={onToggleShortcuts}
-          className={`w-7 h-7 rounded-md flex items-center justify-center transition shrink-0 ${
-            showShortcuts
-              ? 'text-sky-400 bg-sky-500/15 border border-sky-500/30'
-              : isDark
-              ? 'text-neutral-500 hover:text-white hover:bg-neutral-800'
-              : 'text-neutral-400 hover:text-black hover:bg-neutral-200'
-          }`}
-          title={showShortcuts ? 'Hide shortcuts (more space to type)' : 'Show shortcuts bar'}
-          aria-label={showShortcuts ? 'Hide shortcuts' : 'Show shortcuts'}
-        >
-          <Keyboard className="w-3.5 h-3.5" />
-        </button>
-
-        {/* Help / Guide Button */}
-        <button
-          onClick={onOpenGuide}
-          className={`w-7 h-7 rounded-md flex items-center justify-center transition shrink-0 ${
-            isDark ? 'text-neutral-300 hover:text-white hover:bg-neutral-800' : 'text-neutral-700 hover:text-black hover:bg-neutral-200'
-          }`}
-          title="Offline & Install Instructions"
-          aria-label="Help and guide"
-        >
-          <HelpCircle className="w-3.5 h-3.5" />
-        </button>
-
         {/* More Actions Menu */}
         <div className="relative shrink-0">
           <button
@@ -233,10 +385,40 @@ export const Header: React.FC<HeaderProps> = ({
 
           {showMoreMenu && (
             <div
-              className={`absolute right-0 top-full mt-1 w-48 py-1.5 rounded-xl shadow-2xl border z-50 text-xs animate-in fade-in ${
+              className={`absolute right-0 top-full mt-1 w-52 py-1.5 rounded-xl shadow-2xl border z-50 text-xs animate-in fade-in ${
                 isDark ? 'bg-neutral-900 border-neutral-700 text-neutral-200' : 'bg-white border-neutral-200 text-neutral-800'
               }`}
             >
+              <button
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  onToggleLivePreview();
+                }}
+                className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-400"
+              >
+                <div className="flex items-center gap-2">
+                  <Columns className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Side Live Preview</span>
+                </div>
+                <span className="text-[10px] text-neutral-400 font-mono">
+                  {showLivePreview ? 'SHOW' : 'HIDE'}
+                </span>
+              </button>
+              <button
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  onToggleLeftSuggestions();
+                }}
+                className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-400"
+              >
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Left Suggestions Box</span>
+                </div>
+                <span className="text-[10px] text-neutral-400 font-mono">
+                  {showLeftSuggestions ? 'SHOW' : 'HIDE'}
+                </span>
+              </button>
               <button
                 onClick={() => {
                   setShowMoreMenu(false);
@@ -270,12 +452,12 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 onClick={() => {
                   setShowMoreMenu(false);
-                  onToggleShortcuts();
+                  onOpenGuide();
                 }}
                 className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-sky-500/10 hover:text-sky-400"
               >
-                <Keyboard className="w-3.5 h-3.5 text-sky-400" />
-                <span>{showShortcuts ? 'Hide Shortcuts Bar' : 'Show Shortcuts Bar'}</span>
+                <HelpCircle className="w-3.5 h-3.5 text-sky-400" />
+                <span>Help & Offline Guide</span>
               </button>
               <button
                 onClick={() => {
@@ -285,7 +467,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-sky-500/10 hover:text-sky-400"
               >
                 <Download className="w-3.5 h-3.5 text-sky-400" />
-                Export / Save Project
+                <span>Export / Save File</span>
               </button>
               <button
                 onClick={() => {
@@ -297,7 +479,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-rose-500/10 hover:text-rose-400"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
-                Reset Starter Files
+                <span>Reset Starter Files</span>
               </button>
             </div>
           )}

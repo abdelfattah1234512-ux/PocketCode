@@ -1,7 +1,9 @@
+export type LanguageMode = 'html' | 'css' | 'js';
+
 export interface ProjectFile {
   id: string;
   name: string;
-  language: 'html' | 'css' | 'js';
+  language: LanguageMode;
   content: string;
   updatedAt: number;
 }

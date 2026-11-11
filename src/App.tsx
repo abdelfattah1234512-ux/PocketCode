@@ -1,14 +1,16 @@
 /**
- * PocketCode - Mobile-First Offline Code Editor
- * Fast, clean code editor with smart autocomplete, syntax highlighting, and live sandbox preview
+ * PocketCode - Mobile & Tablet Offline Code Editor
+ * Fast, clean code editor with 3-column tablet view:
+ * [ Left: Autocomplete Suggestions ] | [ Center: Code Editor ] | [ Right: Live Preview ]
+ * Top Navbar with quick shortcut keys strip (Undo, Redo, Tab, symbols)
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Header } from './components/Header';
 import { FileTabs } from './components/FileTabs';
 import { CodeEditor, CodeEditorHandle } from './components/CodeEditor';
-import { SuggestionBar } from './components/SuggestionBar';
-import { QuickAccessoryBar } from './components/QuickAccessoryBar';
+import { LeftSuggestionsPanel } from './components/LeftSuggestionsPanel';
+import { LivePreviewPanel } from './components/LivePreviewPanel';
 import { PreviewDrawer } from './components/PreviewDrawer';
 import { FindReplaceModal } from './components/FindReplaceModal';
 import { OfflineGuideModal } from './components/OfflineGuideModal';
@@ -25,13 +27,14 @@ import {
 } from './utils/storage';
 import { AutocompleteSuggestion } from './utils/autocompleteEngine';
 import { validateCode, ValidationResult } from './utils/codeValidator';
-import { Check, WifiOff, Keyboard, ChevronUp } from 'lucide-react';
+import { Check } from 'lucide-react';
 
 export default function App() {
   const [files, setFiles] = useState<ProjectFile[]>(loadFilesFromStorage);
   const [activeFileId, setActiveFileId] = useState<string>(loadActiveFileId);
   const [settings, setSettings] = useState(loadSettingsFromStorage);
-  const [showShortcuts, setShowShortcuts] = useState<boolean>(() => settings.showShortcutsBar ?? true);
+  const [showLivePreview, setShowLivePreview] = useState(true);
+  const [showLeftSuggestions, setShowLeftSuggestions] = useState(true);
   const [suggestions, setSuggestions] = useState<AutocompleteSuggestion[]>([]);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isFindOpen, setIsFindOpen] = useState(false);
@@ -42,14 +45,6 @@ export default function App() {
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
 
   const editorRef = useRef<CodeEditorHandle>(null);
-
-  const handleToggleShortcuts = () => {
-    setShowShortcuts((prev) => {
-      const next = !prev;
-      setSettings((s) => ({ ...s, showShortcutsBar: next }));
-      return next;
-    });
-  };
 
   // Connectivity listener
   useEffect(() => {
@@ -149,7 +144,6 @@ export default function App() {
   };
 
   const handleExportProject = () => {
-    // Export single combined HTML file or trigger download
     const blob = new Blob([activeFile.content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -161,7 +155,7 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  // Accessory Bar Shortcuts
+  // Top Navbar Shortcut Keys Handlers
   const handleInsertText = (text: string, delta?: number) => {
     editorRef.current?.insertText(text, delta);
   };
@@ -229,7 +223,7 @@ export default function App() {
         isDark ? 'bg-neutral-950 text-neutral-100' : 'bg-neutral-100 text-neutral-900'
       }`}
     >
-      {/* App Header */}
+      {/* App Header with Navbar Shortcuts Strip and Action Buttons */}
       <Header
         onOpenPreview={() => setIsPreviewOpen(true)}
         onToggleFind={() => setIsFindOpen(!isFindOpen)}
@@ -246,12 +240,23 @@ export default function App() {
         onExportProject={handleExportProject}
         onResetProject={handleResetProject}
         isOnline={isOnline}
-        showShortcuts={showShortcuts}
-        onToggleShortcuts={handleToggleShortcuts}
         errorCount={validationResult.errors.length}
         onOpenErrorFinder={() => setIsErrorFinderOpen(true)}
         wordWrap={settings.wordWrap}
         onToggleWordWrap={handleToggleWordWrap}
+        // Navbar quick keys:
+        onInsertText={handleInsertText}
+        onTab={handleTab}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onToggleComment={handleToggleComment}
+        onIndent={handleIndent}
+        onOutdent={handleOutdent}
+        // Side panels toggles:
+        showLivePreview={showLivePreview}
+        onToggleLivePreview={() => setShowLivePreview(!showLivePreview)}
+        showLeftSuggestions={showLeftSuggestions}
+        onToggleLeftSuggestions={() => setShowLeftSuggestions(!showLeftSuggestions)}
       />
 
       {/* File Tabs */}
@@ -266,84 +271,65 @@ export default function App() {
         isDark={isDark}
       />
 
-      {/* Editor Center Container */}
-      <main className="flex-1 relative flex flex-col overflow-hidden">
-        {/* Floating Find & Replace Modal */}
-        <FindReplaceModal
-          isOpen={isFindOpen}
-          onClose={() => setIsFindOpen(false)}
-          onFindNext={handleFindNext}
-          onFindPrev={handleFindPrev}
-          onReplace={handleReplace}
-          onReplaceAll={handleReplaceAll}
-          matchCount={matchCount}
-        />
-
-        {/* CodeMirror 6 Editor */}
-        <CodeEditor
-          key={activeFile.id}
-          ref={editorRef}
-          file={activeFile}
-          onChangeContent={handleContentChange}
-          onSuggestionsChange={setSuggestions}
-          theme={settings.theme}
-          fontSize={settings.fontSize}
-          wordWrap={settings.wordWrap}
-        />
-
-        {/* Saved Toast */}
-        {saveToast && (
-          <div className="absolute top-3 right-3 z-40 bg-emerald-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow-lg flex items-center gap-1.5 animate-in fade-in">
-            <Check className="w-3.5 h-3.5" />
-            Saved locally
-          </div>
-        )}
-      </main>
-
-      {/* Bottom Input Area: Suggestions + Keyboard Accessory Bar */}
-      {showShortcuts && (
-        <footer className="shrink-0 flex flex-col z-30 animate-in slide-in-from-bottom-2 duration-150">
-          {/* Suggestion Bar */}
-          <SuggestionBar
+      {/* Main Workspace Area: 3-column split view (Left: Suggestions | Center: CodeEditor | Right: Live Preview) */}
+      <div className="flex-1 flex overflow-hidden relative">
+        {/* Left Box: Autocomplete / Suggestions Column */}
+        {showLeftSuggestions && (
+          <LeftSuggestionsPanel
             suggestions={suggestions}
             onSelectSuggestion={(s) => editorRef.current?.insertSuggestion(s)}
+            language={activeFile.language}
+            onClose={() => setShowLeftSuggestions(false)}
             isDark={isDark}
           />
+        )}
 
-          {/* Quick Accessory Bar */}
-          <QuickAccessoryBar
-            onInsertText={handleInsertText}
-            onTab={handleTab}
-            onUndo={handleUndo}
-            onRedo={handleRedo}
-            onToggleComment={handleToggleComment}
-            onIndent={handleIndent}
-            onOutdent={handleOutdent}
-            onToggleHide={handleToggleShortcuts}
+        {/* Center: CodeMirror 6 Editor Container */}
+        <main className="flex-1 min-w-0 relative flex flex-col overflow-hidden">
+          {/* Floating Find & Replace Modal */}
+          <FindReplaceModal
+            isOpen={isFindOpen}
+            onClose={() => setIsFindOpen(false)}
+            onFindNext={handleFindNext}
+            onFindPrev={handleFindPrev}
+            onReplace={handleReplace}
+            onReplaceAll={handleReplaceAll}
+            matchCount={matchCount}
+          />
+
+          {/* CodeMirror 6 Editor */}
+          <CodeEditor
+            key={activeFile.id}
+            ref={editorRef}
+            file={activeFile}
+            onChangeContent={handleContentChange}
+            onSuggestionsChange={setSuggestions}
+            theme={settings.theme}
+            fontSize={settings.fontSize}
+            wordWrap={settings.wordWrap}
+          />
+
+          {/* Saved Toast */}
+          {saveToast && (
+            <div className="absolute top-3 right-3 z-40 bg-emerald-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow-lg flex items-center gap-1.5 animate-in fade-in">
+              <Check className="w-3.5 h-3.5" />
+              Saved locally
+            </div>
+          )}
+        </main>
+
+        {/* Right Box: Live Sandbox Preview Panel */}
+        {showLivePreview && (
+          <LivePreviewPanel
+            files={files}
+            onOpenFullPreview={() => setIsPreviewOpen(true)}
+            onClose={() => setShowLivePreview(false)}
             isDark={isDark}
           />
-        </footer>
-      )}
+        )}
+      </div>
 
-      {/* Floating Restore Shortcuts Button when shortcuts bar is hidden (Gives maximum space to type) */}
-      {!showShortcuts && (
-        <button
-          onClick={handleToggleShortcuts}
-          className={`fixed bottom-3 right-3 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-full border shadow-2xl backdrop-blur-md text-xs font-mono transition-all duration-200 active:scale-95 animate-in fade-in slide-in-from-bottom-2 ${
-            isDark
-              ? 'bg-neutral-900/95 hover:bg-neutral-800 text-sky-400 border-neutral-700/80 shadow-[0_4px_20px_rgba(0,0,0,0.6)]'
-              : 'bg-white/95 hover:bg-neutral-100 text-sky-600 border-neutral-300 shadow-[0_4px_20px_rgba(0,0,0,0.12)]'
-          }`}
-          title="Show keyboard shortcuts"
-          aria-label="Show keyboard shortcuts"
-        >
-          <Keyboard className="w-3.5 h-3.5" />
-          <span className="font-semibold">Shortcuts</span>
-          <ChevronUp className="w-3.5 h-3.5 opacity-80" />
-        </button>
-      )}
-
-      {/* Live Sandbox Preview Drawer */}
+      {/* Live Sandbox Preview Fullscreen Modal (opened via Full Preview button) */}
       <PreviewDrawer
         isOpen={isPreviewOpen}
         onClose={() => setIsPreviewOpen(false)}
@@ -363,19 +349,9 @@ export default function App() {
         fileName={activeFile.name}
         errors={validationResult.errors}
         onGoToLine={(line) => editorRef.current?.goToLine(line)}
-        onRecheck={() => {
-          // re-evaluates validationResult
-        }}
+        onRecheck={() => {}}
         isDark={isDark}
       />
-
-      {/* Airplane Mode / Offline Non-intrusive Toast */}
-      {!isOnline && (
-        <div className="fixed bottom-24 left-3 z-50 flex items-center gap-2 rounded-xl bg-neutral-900/90 border border-amber-500/40 text-amber-300 px-3 py-1.5 text-xs font-medium shadow-xl backdrop-blur-md">
-          <WifiOff className="w-3.5 h-3.5 text-amber-400" />
-          Offline Mode — Airplane Mode Active
-        </div>
-      )}
     </div>
   );
 }
