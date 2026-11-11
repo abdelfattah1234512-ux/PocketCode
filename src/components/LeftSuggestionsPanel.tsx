@@ -62,6 +62,29 @@ const DEFAULT_ITEMS_BY_LANG: Record<LanguageMode, AutocompleteSuggestion[]> = {
     { label: 'if', type: 'keyword', popularity: 88, detail: 'Conditional branch', score: 88, insertText: 'if (condition) {\n  \n}' },
     { label: 'return', type: 'keyword', popularity: 86, detail: 'Function return value', score: 86, insertText: 'return ;' },
   ],
+  jsx: [
+    { label: 'component', type: 'snippet', popularity: 100, detail: 'React Functional Component', score: 100, insertText: 'export default function Component() {\n  return (\n    <div>\n      <h1>Hello React</h1>\n    </div>\n  );\n}' },
+    { label: 'useState', type: 'snippet', popularity: 99, detail: 'React State Hook', score: 99, insertText: 'const [state, setState] = useState(initial);' },
+    { label: 'useEffect', type: 'snippet', popularity: 98, detail: 'React Effect Hook', score: 98, insertText: 'useEffect(() => {\n  \n  return () => {};\n}, []);' },
+    { label: 'useRef', type: 'snippet', popularity: 95, detail: 'React Ref Hook', score: 95, insertText: 'const ref = useRef(null);' },
+    { label: 'Fragment', type: 'snippet', popularity: 92, detail: 'React Fragment <> </>', score: 92, insertText: '<>\n  \n</>' },
+    { label: 'onClick', type: 'attribute', popularity: 90, detail: 'React click event handler', score: 90, insertText: 'onClick={(e) => {}}' },
+    { label: 'className', type: 'attribute', popularity: 94, detail: 'React CSS class attribute', score: 94, insertText: 'className=""' },
+    { label: 'console.log', type: 'method', popularity: 96, detail: 'Print to console', score: 96, insertText: 'console.log();' },
+  ],
+  tsx: [
+    { label: 'component', type: 'snippet', popularity: 100, detail: 'React TypeScript Component', score: 100, insertText: 'interface Props {\n  title?: string;\n}\n\nexport default function Component({ title }: Props) {\n  return (\n    <div>\n      <h1>{title || "Hello React TSX"}</h1>\n    </div>\n  );\n}' },
+    { label: 'useState', type: 'snippet', popularity: 99, detail: 'Typed React State Hook', score: 99, insertText: 'const [state, setState] = useState<string>("");' },
+    { label: 'useEffect', type: 'snippet', popularity: 98, detail: 'React Effect Hook', score: 98, insertText: 'useEffect(() => {\n  \n}, []);' },
+    { label: 'interface', type: 'keyword', popularity: 95, detail: 'TypeScript Interface', score: 95, insertText: 'interface MyType {\n  id: string;\n  name: string;\n}' },
+    { label: 'type', type: 'keyword', popularity: 94, detail: 'TypeScript Type Alias', score: 94, insertText: 'type Props = {\n  \n};' },
+    { label: 'className', type: 'attribute', popularity: 93, detail: 'React CSS class attribute', score: 93, insertText: 'className=""' },
+  ],
+  json: [
+    { label: 'package.json', type: 'snippet', popularity: 100, detail: 'Package configuration JSON', score: 100, insertText: '{\n  "name": "my-project",\n  "version": "1.0.0",\n  "private": true\n}' },
+    { label: 'object', type: 'snippet', popularity: 95, detail: 'Key-Value Object', score: 95, insertText: '{\n  "key": "value"\n}' },
+    { label: 'array', type: 'snippet', popularity: 90, detail: 'Array of items', score: 90, insertText: '[\n  "item1",\n  "item2"\n]' },
+  ],
 };
 
 export const LeftSuggestionsPanel: React.FC<LeftSuggestionsPanelProps> = ({

@@ -1,5 +1,17 @@
 import React, { useState } from 'react';
-import { Plus, X, Edit2, Trash2, FileCode2, Save, MoreVertical } from 'lucide-react';
+import {
+  Plus,
+  X,
+  Edit2,
+  Trash2,
+  FileCode2,
+  Save,
+  MoreVertical,
+  FolderUp,
+  Atom,
+  Braces,
+  ExternalLink,
+} from 'lucide-react';
 import { ProjectFile } from '../types/editor';
 
 interface FileTabsProps {
@@ -10,6 +22,7 @@ interface FileTabsProps {
   onRenameFile: (id: string, newName: string) => void;
   onDeleteFile: (id: string) => void;
   onSave: () => void;
+  onOpenImportExport: () => void;
   isDark: boolean;
 }
 
@@ -21,6 +34,7 @@ export const FileTabs: React.FC<FileTabsProps> = ({
   onRenameFile,
   onDeleteFile,
   onSave,
+  onOpenImportExport,
   isDark,
 }) => {
   const [showNewModal, setShowNewModal] = useState(false);
@@ -29,16 +43,20 @@ export const FileTabs: React.FC<FileTabsProps> = ({
   const [renameValue, setRenameValue] = useState('');
   const [menuFileId, setMenuFileId] = useState<string | null>(null);
 
-  const getLanguageColor = (lang: ProjectFile['language']) => {
+  const getLanguageIcon = (lang: ProjectFile['language']) => {
     switch (lang) {
+      case 'jsx':
+      case 'tsx':
+        return <Atom className="w-3.5 h-3.5 shrink-0 text-cyan-400 animate-spin-slow" />;
+      case 'json':
+        return <Braces className="w-3.5 h-3.5 shrink-0 text-yellow-400" />;
       case 'html':
-        return 'text-orange-500';
+        return <FileCode2 className="w-3.5 h-3.5 shrink-0 text-orange-500" />;
       case 'css':
-        return 'text-sky-400';
+        return <FileCode2 className="w-3.5 h-3.5 shrink-0 text-sky-400" />;
       case 'js':
-        return 'text-amber-400';
       default:
-        return 'text-neutral-400';
+        return <FileCode2 className="w-3.5 h-3.5 shrink-0 text-amber-400" />;
     }
   };
 
@@ -64,11 +82,11 @@ export const FileTabs: React.FC<FileTabsProps> = ({
 
   return (
     <div
-      className={`h-11 px-1 flex items-center border-b select-none overflow-x-auto no-scrollbar z-10 ${
+      className={`h-11 px-1 flex items-center justify-between border-b select-none overflow-x-auto no-scrollbar z-10 ${
         isDark ? 'bg-neutral-950 border-neutral-800' : 'bg-neutral-200 border-neutral-300'
       }`}
     >
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 shrink-0">
         {files.map((file) => {
           const isActive = file.id === activeFileId;
           const isEditing = editingFileId === file.id;
@@ -87,7 +105,7 @@ export const FileTabs: React.FC<FileTabsProps> = ({
               }`}
               onClick={() => onSelectFile(file.id)}
             >
-              <FileCode2 className={`w-3.5 h-3.5 shrink-0 ${getLanguageColor(file.language)}`} />
+              {getLanguageIcon(file.language)}
 
               {isEditing ? (
                 <input
@@ -103,7 +121,7 @@ export const FileTabs: React.FC<FileTabsProps> = ({
                   className="w-24 bg-neutral-800 text-white px-1 py-0.5 rounded outline-none border border-sky-500"
                 />
               ) : (
-                <span className="truncate max-w-[110px]">{file.name}</span>
+                <span className="truncate max-w-[120px]">{file.name}</span>
               )}
 
               {/* Action Menu Trigger */}
@@ -168,15 +186,30 @@ export const FileTabs: React.FC<FileTabsProps> = ({
               ? 'text-neutral-400 hover:text-white hover:bg-neutral-800'
               : 'text-neutral-600 hover:text-neutral-950 hover:bg-neutral-300'
           }`}
-          title="New File"
+          title="New File (HTML, CSS, JS, React)"
           aria-label="Create new file"
         >
           <Plus className="w-4 h-4" />
         </button>
+
+        {/* Import Files / Folder Button */}
+        <button
+          onClick={onOpenImportExport}
+          className={`h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium shrink-0 transition border ${
+            isDark
+              ? 'bg-sky-500/10 border-sky-500/30 text-sky-300 hover:bg-sky-500/20'
+              : 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
+          }`}
+          title="Import / Export Files & Folders"
+          aria-label="Import files or folder"
+        >
+          <FolderUp className="w-3.5 h-3.5 text-sky-400" />
+          <span className="hidden sm:inline">Import / Export</span>
+        </button>
       </div>
 
-      {/* Save Button */}
-      <div className="ml-auto pl-2 shrink-0">
+      {/* Right Controls: Save Button */}
+      <div className="flex items-center gap-1.5 pl-2 shrink-0">
         <button
           onClick={onSave}
           className={`h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold transition ${
@@ -212,16 +245,20 @@ export const FileTabs: React.FC<FileTabsProps> = ({
               </button>
             </div>
             <p className="text-xs text-neutral-400 mb-3">
-              Enter filename with extension (e.g. <span className="text-sky-400">about.html</span>, <span className="text-sky-400">theme.css</span>, <span className="text-sky-400">utils.js</span>):
+              Enter filename with extension (e.g. <span className="text-sky-400">index.html</span>,{' '}
+              <span className="text-sky-400">App.jsx</span>, <span className="text-sky-400">styles.css</span>,{' '}
+              <span className="text-sky-400">script.js</span>, <span className="text-sky-400">data.json</span>):
             </p>
             <input
               type="text"
               value={newFileName}
               onChange={(e) => setNewFileName(e.target.value)}
-              placeholder="e.g. modal.html"
+              placeholder="e.g. Component.jsx"
               autoFocus
               className={`w-full px-3 py-2 rounded-xl text-sm font-mono border mb-4 outline-none ${
-                isDark ? 'bg-neutral-800 border-neutral-700 text-white focus:border-sky-500' : 'bg-neutral-50 border-neutral-300 text-neutral-950 focus:border-sky-600'
+                isDark
+                  ? 'bg-neutral-800 border-neutral-700 text-white focus:border-sky-500'
+                  : 'bg-neutral-50 border-neutral-300 text-neutral-950 focus:border-sky-600'
               }`}
             />
             <div className="flex items-center justify-end gap-2">

@@ -19,6 +19,8 @@ import {
   Columns,
   Sparkles,
   Maximize2,
+  FolderUp,
+  ExternalLink,
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -50,6 +52,7 @@ interface HeaderProps {
   onToggleLivePreview: () => void;
   showLeftSuggestions: boolean;
   onToggleLeftSuggestions: () => void;
+  onOpenImportExport: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -79,6 +82,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleLivePreview,
   showLeftSuggestions,
   onToggleLeftSuggestions,
+  onOpenImportExport,
 }) => {
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const isDark = theme === 'dark';
@@ -448,6 +452,29 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="text-[10px] text-neutral-400 font-mono">
                   {wordWrap ? 'ON' : 'OFF'}
                 </span>
+              </button>
+              <button
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  onOpenImportExport();
+                }}
+                className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-400"
+              >
+                <div className="flex items-center gap-2">
+                  <FolderUp className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Import / Export Files</span>
+                </div>
+                <span className="text-[10px] text-sky-400 font-mono">NEW</span>
+              </button>
+              <button
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  onOpenImportExport();
+                }}
+                className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-sky-500/10 hover:text-sky-400"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Open in Chrome Browser</span>
               </button>
               <button
                 onClick={() => {

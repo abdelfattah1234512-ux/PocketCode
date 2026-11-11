@@ -263,7 +263,7 @@ function findBracketMismatchLine(code: string): number | null {
 /**
  * Universal code validator routing by file language
  */
-export function validateCode(code: string, language: 'html' | 'css' | 'js'): ValidationResult {
+export function validateCode(code: string, language: string): ValidationResult {
   let errors: CodeDiagnostic[] = [];
 
   if (language === 'html') {
@@ -272,6 +272,16 @@ export function validateCode(code: string, language: 'html' | 'css' | 'js'): Val
     errors = validateCss(code);
   } else if (language === 'js') {
     errors = validateJavaScript(code);
+  } else if (language === 'json') {
+    try {
+      if (code.trim()) JSON.parse(code);
+    } catch (e: unknown) {
+      errors.push({
+        line: 1,
+        message: `JSON Error: ${(e as Error).message}`,
+        severity: 'error',
+      });
+    }
   }
 
   return {

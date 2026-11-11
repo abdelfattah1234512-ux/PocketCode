@@ -88,10 +88,15 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           return html({ autoCloseTags: true });
         case 'css':
           return css();
-        case 'js':
+        case 'jsx':
+          return javascript({ jsx: true });
+        case 'tsx':
+          return javascript({ jsx: true, typescript: true });
+        case 'json':
           return javascript();
+        case 'js':
         default:
-          return html({ autoCloseTags: true });
+          return javascript({ jsx: true, typescript: true });
       }
     };
 
@@ -139,7 +144,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       const wordBefore = wordMatch ? wordMatch[1] : '';
 
       const context: AutocompleteContext = {
-        language: file.language,
+        language: file.language === 'css' ? 'css' : file.language === 'html' ? 'html' : 'js',
         lineBefore,
         wordBefore,
         fullTextBefore,

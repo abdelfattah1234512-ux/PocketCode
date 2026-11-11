@@ -15,6 +15,7 @@ import { PreviewDrawer } from './components/PreviewDrawer';
 import { FindReplaceModal } from './components/FindReplaceModal';
 import { OfflineGuideModal } from './components/OfflineGuideModal';
 import { ErrorFinderModal } from './components/ErrorFinderModal';
+import { ImportExportModal } from './components/ImportExportModal';
 import { ProjectFile, detectLanguageFromName } from './types/editor';
 import {
   loadFilesFromStorage,
@@ -40,6 +41,7 @@ export default function App() {
   const [isFindOpen, setIsFindOpen] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isErrorFinderOpen, setIsErrorFinderOpen] = useState(false);
+  const [isImportExportOpen, setIsImportExportOpen] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
   const [matchCount, setMatchCount] = useState<{ current: number; total: number }>({ current: 0, total: 0 });
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -144,16 +146,92 @@ export default function App() {
   };
 
   const handleExportProject = () => {
-    const blob = new Blob([activeFile.content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = activeFile.name;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setIsImportExportOpen(true);
   };
+
+  const handleImportFiles = (imported: { name: string; content: string }[]) => {
+    if (imported.length === 0) return;
+
+    setFiles((prev) => {
+      const existingMap = new Map(prev.map((f) => [f.name.toLowerCase(), f]));
+      const nextFiles = [...prev];
+
+      for (const item of imported) {
+        const key = item.name.toLowerCase();
+        if (existingMap.has(key)) {
+          const existing = existingMap.get(key)!;
+          const idx = nextFiles.findIndex((f) => f.id === existing.id);
+          if (idx !== -1) {
+            nextFiles[idx] = {
+              ...existing,
+              content: item.content,
+              updatedAt: Date.now(),
+            };
+          }
+        } else {
+          const newFile: ProjectFile = {
+            id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: item.name,
+            language: detectLanguageFromName(item.name),
+            content: item.content,
+            updatedAt: Date.now(),
+          };
+          nextFiles.push(newFile);
+          existingMap.set(key, newFile);
+        }
+      }
+
+      saveFilesToStorage(nextFiles);
+      return nextFiles;
+    });
+
+    const targetFile = imported.find((f) => f.name.toLowerCase() === 'index.html') || imported[0];
+    setTimeout(() => {
+      setFiles((current) => {
+        const found = current.find((f) => f.name.toLowerCase() === targetFile.name.toLowerCase());
+        if (found) {
+          setActiveFileId(found.id);
+        }
+        return current;
+      });
+    }, 50);
+
+    setSaveToast(true);
+    setTimeout(() => setSaveToast(false), 2000);
+  };
+
+  // Global Drag and Drop listener for files/folders
+  useEffect(() => {
+    const handleDragOver = (e: DragEvent) => {
+      e.preventDefault();
+    };
+    const handleDrop = async (e: DragEvent) => {
+      e.preventDefault();
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        const loaded: { name: string; content: string }[] = [];
+        for (let i = 0; i < e.dataTransfer.files.length; i++) {
+          const file = e.dataTransfer.files[i];
+          if (file.name.startsWith('.')) continue;
+          try {
+            const text = await file.text();
+            loaded.push({ name: file.name, content: text });
+          } catch {
+            // Ignore unreadable binary files
+          }
+        }
+        if (loaded.length > 0) {
+          handleImportFiles(loaded);
+        }
+      }
+    };
+
+    window.addEventListener('dragover', handleDragOver);
+    window.addEventListener('drop', handleDrop);
+    return () => {
+      window.removeEventListener('dragover', handleDragOver);
+      window.removeEventListener('drop', handleDrop);
+    };
+  }, []);
 
   // Top Navbar Shortcut Keys Handlers
   const handleInsertText = (text: string, delta?: number) => {
@@ -257,6 +335,7 @@ export default function App() {
         onToggleLivePreview={() => setShowLivePreview(!showLivePreview)}
         showLeftSuggestions={showLeftSuggestions}
         onToggleLeftSuggestions={() => setShowLeftSuggestions(!showLeftSuggestions)}
+        onOpenImportExport={() => setIsImportExportOpen(true)}
       />
 
       {/* File Tabs */}
@@ -268,6 +347,7 @@ export default function App() {
         onRenameFile={handleRenameFile}
         onDeleteFile={handleDeleteFile}
         onSave={handleManualSave}
+        onOpenImportExport={() => setIsImportExportOpen(true)}
         isDark={isDark}
       />
 
@@ -350,6 +430,16 @@ export default function App() {
         errors={validationResult.errors}
         onGoToLine={(line) => editorRef.current?.goToLine(line)}
         onRecheck={() => {}}
+        isDark={isDark}
+      />
+
+      {/* Import / Export & External Chrome Modal */}
+      <ImportExportModal
+        isOpen={isImportExportOpen}
+        onClose={() => setIsImportExportOpen(false)}
+        files={files}
+        activeFile={activeFile}
+        onImportFiles={handleImportFiles}
         isDark={isDark}
       />
     </div>
