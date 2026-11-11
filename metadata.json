@@ -1,0 +1,6 @@
+{
+  "name": "PocketCode - Mobile Code Editor",
+  "description": "Fast, offline-first mobile code editor with smart autocomplete, syntax highlighting, and live preview for HTML, CSS, and JavaScript.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
