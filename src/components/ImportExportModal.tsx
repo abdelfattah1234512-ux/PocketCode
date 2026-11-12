@@ -14,7 +14,7 @@ import {
   Globe,
 } from 'lucide-react';
 import { ProjectFile, detectLanguageFromName } from '../types/editor';
-import { buildZipFromFiles } from '../utils/zipBuilder';
+import { exportProjectToZip, importProjectFromZip } from '../utils/zipEngine';
 
 interface ImportExportModalProps {
   isOpen: boolean;
@@ -81,10 +81,10 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
     const cssFiles = files.filter((f) => f.language === 'css');
     const jsFiles = files.filter((f) => f.language === 'js' || f.language === 'jsx');
 
-    let html = htmlFile ? htmlFile.content : '<!DOCTYPE html><html><body><h1>Project</h1></body></html>';
+    let html: string = htmlFile && htmlFile.content ? htmlFile.content : '<!DOCTYPE html><html><body><h1>Project</h1></body></html>';
 
-    const combinedCss = cssFiles.map((f) => `/* ${f.name} */\n${f.content}`).join('\n\n');
-    const combinedJs = jsFiles.map((f) => `// ${f.name}\n${f.content}`).join('\n\n');
+    const combinedCss = cssFiles.map((f) => `/* ${f.name} */\n${f.content || ''}`).join('\n\n');
+    const combinedJs = jsFiles.map((f) => `// ${f.name}\n${f.content || ''}`).join('\n\n');
 
     // Remove local references
     for (const css of cssFiles) {
@@ -142,23 +142,28 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
   };
 
   // 3. Export Project as ZIP
-  const handleExportZip = () => {
-    const zipBlob = buildZipFromFiles(files);
-    const url = URL.createObjectURL(zipBlob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'pocketcode-project.zip';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+  const handleExportZip = async () => {
+    try {
+      const zipBlob = await exportProjectToZip(files);
+      const url = URL.createObjectURL(zipBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'pocketcode-project.zip';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
 
-    showStatus('Exported pocketcode-project.zip to Downloads!');
+      showStatus('Exported pocketcode-project.zip to Downloads!');
+    } catch (err) {
+      console.error('Export zip failed:', err);
+      showStatus('Failed to generate ZIP');
+    }
   };
 
   // 4. Download Active File
   const handleDownloadActiveFile = () => {
-    const blob = new Blob([activeFile.content], { type: 'text/plain;charset=utf-8' });
+    const blob = activeFile.blob || new Blob([activeFile.content || ''], { type: activeFile.mime || 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -180,7 +185,11 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
         for (const file of files) {
           const fileHandle = await dirHandle.getFileHandle(file.name, { create: true });
           const writable = await fileHandle.createWritable();
-          await writable.write(file.content);
+          if (file.blob) {
+            await writable.write(file.blob);
+          } else {
+            await writable.write(file.content || '');
+          }
           await writable.close();
           savedCount++;
         }

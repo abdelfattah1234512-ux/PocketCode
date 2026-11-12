@@ -6,16 +6,22 @@ test('buildZipFromFiles creates a valid ZIP blob with file signatures', async ()
   const files = [
     {
       id: '1',
+      path: 'index.html',
       name: 'index.html',
+      kind: 'text' as const,
       language: 'html' as const,
       content: '<h1>Hello World</h1>',
+      size: 20,
       updatedAt: Date.now(),
     },
     {
       id: '2',
+      path: 'styles.css',
       name: 'styles.css',
+      kind: 'text' as const,
       language: 'css' as const,
       content: 'body { margin: 0; }',
+      size: 18,
       updatedAt: Date.now(),
     },
   ];

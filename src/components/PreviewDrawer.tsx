@@ -2,6 +2,8 @@ import React, { useEffect, useState, useRef } from 'react';
 import { X, RotateCw, Terminal, Smartphone, Maximize2, Minimize2, CheckCircle2 } from 'lucide-react';
 import { ProjectFile } from '../types/editor';
 
+import { warmImageDataUrls, rewriteHtmlAssets, rewriteCssUrls } from '../utils/previewRewriter';
+
 interface PreviewDrawerProps {
   isOpen: boolean;
   onClose: () => void;
@@ -25,86 +27,118 @@ export const PreviewDrawer: React.FC<PreviewDrawerProps> = ({
   const [isFullWidth, setIsFullWidth] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [renderedSrcDoc, setRenderedSrcDoc] = useState<string>('');
 
-  // Bundle HTML, CSS, JS into a single offline document
-  const generateCombinedSrcDoc = () => {
-    const htmlFile = files.find((f) => f.language === 'html') || files[0];
-    const cssFiles = files.filter((f) => f.language === 'css');
-    const jsFiles = files.filter((f) => f.language === 'js');
+  // Bundle HTML, CSS, JS into a single offline document with image Data URLs
+  useEffect(() => {
+    let isCancelled = false;
 
-    let baseHtml = htmlFile ? htmlFile.content : '<h1>No HTML File</h1>';
+    async function buildSrcDoc() {
+      await warmImageDataUrls(files);
+      if (isCancelled) return;
 
-    // Injected console bridge to intercept iframe console logs
-    const consoleBridge = `
-      <script>
-        (function() {
-          const originalLog = console.log;
-          const originalError = console.error;
-          const originalWarn = console.warn;
-          
-          function formatArgs(args) {
-            return args.map(arg => {
-              if (typeof arg === 'object') {
-                try { return JSON.stringify(arg); } catch(e) { return String(arg); }
-              }
-              return String(arg);
-            }).join(' ');
-          }
+      const htmlFile =
+        files.find((f) => f.language === 'html' || f.name.endsWith('.html')) ||
+        files.find((f) => f.kind === 'text') ||
+        files[0];
+      const cssFiles = files.filter((f) => f.language === 'css' || f.name.endsWith('.css'));
+      const jsFiles = files.filter((f) => f.language === 'js' || f.name.endsWith('.js'));
 
-          console.log = function(...args) {
-            window.parent.postMessage({ type: 'POCKETCODE_LOG', level: 'log', message: formatArgs(args) }, '*');
-            originalLog.apply(console, args);
-          };
-          console.error = function(...args) {
-            window.parent.postMessage({ type: 'POCKETCODE_LOG', level: 'error', message: formatArgs(args) }, '*');
-            originalError.apply(console, args);
-          };
-          console.warn = function(...args) {
-            window.parent.postMessage({ type: 'POCKETCODE_LOG', level: 'warn', message: formatArgs(args) }, '*');
-            originalWarn.apply(console, args);
-          };
+      let rawHtml = htmlFile && htmlFile.content ? htmlFile.content : '<h1>PocketCode Sandbox Preview</h1>';
+      const htmlPath = htmlFile ? htmlFile.path || htmlFile.name : 'index.html';
 
-          window.addEventListener('error', function(e) {
-            window.parent.postMessage({ type: 'POCKETCODE_LOG', level: 'error', message: e.message + ' (' + e.filename + ':' + e.lineno + ')' }, '*');
-          });
-        })();
-      </script>
-    `;
+      let baseHtml = rewriteHtmlAssets(rawHtml, htmlPath, files);
 
-    // Combine all workspace CSS
-    const combinedCss = cssFiles.map((f) => `/* ${f.name} */\n${f.content}`).join('\n\n');
-    const cssTag = `<style id="pocketcode-injected-css">\n${combinedCss}\n</style>`;
+      // Injected console bridge to intercept iframe console logs
+      const consoleBridge = `
+        <script>
+          (function() {
+            const originalLog = console.log;
+            const originalError = console.error;
+            const originalWarn = console.warn;
+            
+            function formatArgs(args) {
+              return args.map(arg => {
+                if (typeof arg === 'object') {
+                  try { return JSON.stringify(arg); } catch(e) { return String(arg); }
+                }
+                return String(arg);
+              }).join(' ');
+            }
 
-    // Combine all workspace JS
-    const combinedJs = jsFiles.map((f) => `// ${f.name}\n${f.content}`).join('\n\n');
-    const jsTag = `<script id="pocketcode-injected-js">\n${combinedJs}\n</script>`;
+            console.log = function(...args) {
+              window.parent.postMessage({ type: 'POCKETCODE_LOG', level: 'log', message: formatArgs(args) }, '*');
+              originalLog.apply(console, args);
+            };
+            console.error = function(...args) {
+              window.parent.postMessage({ type: 'POCKETCODE_LOG', level: 'error', message: formatArgs(args) }, '*');
+              originalError.apply(console, args);
+            };
+            console.warn = function(...args) {
+              window.parent.postMessage({ type: 'POCKETCODE_LOG', level: 'warn', message: formatArgs(args) }, '*');
+              originalWarn.apply(console, args);
+            };
 
-    // Clean up local relative link and script tags in user HTML to avoid 404 fetch attempts in sandbox
-    for (const cssFile of cssFiles) {
-      const linkRegex = new RegExp(`<link[^>]+href=["'](?:\\./)?${cssFile.name}["'][^>]*>`, 'gi');
-      baseHtml = baseHtml.replace(linkRegex, '');
+            window.addEventListener('error', function(e) {
+              window.parent.postMessage({ type: 'POCKETCODE_LOG', level: 'error', message: e.message + ' (' + e.filename + ':' + e.lineno + ')' }, '*');
+            });
+          })();
+        </script>
+      `;
+
+      // Combine all workspace CSS with rewritten image urls
+      const combinedCss = cssFiles
+        .map((f) => {
+          const rewritten = rewriteCssUrls(f.content || '', f.path || f.name, files);
+          return `/* ${f.name} */\n${rewritten}`;
+        })
+        .join('\n\n');
+      const cssTag = `<style id="pocketcode-injected-css">\n${combinedCss}\n</style>`;
+
+      // Combine all workspace JS
+      const combinedJs = jsFiles.map((f) => `// ${f.name}\n${f.content || ''}`).join('\n\n');
+      const jsTag = `<script id="pocketcode-injected-js">\n${combinedJs}\n</script>`;
+
+      // Clean up local relative link and script tags in user HTML to avoid 404 fetch attempts in sandbox
+      for (const cssFile of cssFiles) {
+        const linkRegex = new RegExp(
+          `<link[^>]+href=["'](?:\\./)?${cssFile.name}["'][^>]*>`,
+          'gi'
+        );
+        baseHtml = baseHtml.replace(linkRegex, '');
+      }
+      for (const jsFile of jsFiles) {
+        const scriptRegex = new RegExp(
+          `<script[^>]+src=["'](?:\\./)?${jsFile.name}["'][^>]*>\\s*</script>`,
+          'gi'
+        );
+        baseHtml = baseHtml.replace(scriptRegex, '');
+      }
+
+      // Replace external link tags or insert styles into <head>
+      if (baseHtml.includes('</head>')) {
+        baseHtml = baseHtml.replace('</head>', `${consoleBridge}\n${cssTag}\n</head>`);
+      } else {
+        baseHtml = `${consoleBridge}\n${cssTag}\n${baseHtml}`;
+      }
+
+      // Insert scripts before </body> or append
+      if (baseHtml.includes('</body>')) {
+        baseHtml = baseHtml.replace('</body>', `${jsTag}\n</body>`);
+      } else {
+        baseHtml = `${baseHtml}\n${jsTag}`;
+      }
+
+      setRenderedSrcDoc(baseHtml);
     }
-    for (const jsFile of jsFiles) {
-      const scriptRegex = new RegExp(`<script[^>]+src=["'](?:\\./)?${jsFile.name}["'][^>]*>\\s*</script>`, 'gi');
-      baseHtml = baseHtml.replace(scriptRegex, '');
-    }
 
-    // Replace external link tags or insert styles into <head>
-    if (baseHtml.includes('</head>')) {
-      baseHtml = baseHtml.replace('</head>', `${consoleBridge}\n${cssTag}\n</head>`);
-    } else {
-      baseHtml = `${consoleBridge}\n${cssTag}\n${baseHtml}`;
+    if (isOpen) {
+      buildSrcDoc();
     }
-
-    // Insert scripts before </body> or append
-    if (baseHtml.includes('</body>')) {
-      baseHtml = baseHtml.replace('</body>', `${jsTag}\n</body>`);
-    } else {
-      baseHtml = `${baseHtml}\n${jsTag}`;
-    }
-
-    return baseHtml;
-  };
+    return () => {
+      isCancelled = true;
+    };
+  }, [files, isOpen]);
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
@@ -195,7 +229,7 @@ export const PreviewDrawer: React.FC<PreviewDrawerProps> = ({
           <iframe
             key={reloadKey}
             ref={iframeRef}
-            srcDoc={generateCombinedSrcDoc()}
+            srcDoc={renderedSrcDoc}
             title="PocketCode Sandbox Preview"
             sandbox="allow-scripts allow-modals"
             className="w-full h-full border-0 bg-white"

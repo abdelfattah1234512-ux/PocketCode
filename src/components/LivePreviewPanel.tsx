@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { RotateCw, Terminal, Maximize2, X, AlertCircle } from 'lucide-react';
 import { ProjectFile } from '../types/editor';
 
+import { warmImageDataUrls, rewriteHtmlAssets, rewriteCssUrls } from '../utils/previewRewriter';
+
 interface LivePreviewPanelProps {
   files: ProjectFile[];
   onOpenFullPreview: () => void;
@@ -26,6 +28,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   const [showConsole, setShowConsole] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [debouncedFiles, setDebouncedFiles] = useState(files);
+  const [renderedSrcDoc, setRenderedSrcDoc] = useState<string>('');
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   // Debounce code changes by 300ms so typing isn't interrupted
@@ -36,83 +39,114 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
     return () => clearTimeout(timer);
   }, [files]);
 
-  // Combine HTML, CSS, JS into a sandboxed offline preview
-  const generateSrcDoc = () => {
-    const htmlFile = debouncedFiles.find((f) => f.language === 'html') || debouncedFiles[0];
-    const cssFiles = debouncedFiles.filter((f) => f.language === 'css');
-    const jsFiles = debouncedFiles.filter((f) => f.language === 'js');
+  // Combine HTML, CSS, JS into a sandboxed offline preview with warm image Data URLs
+  useEffect(() => {
+    let isCancelled = false;
 
-    let baseHtml = htmlFile ? htmlFile.content : '<h1>No HTML File</h1>';
+    async function buildSrcDoc() {
+      // Warm up image cache first
+      await warmImageDataUrls(debouncedFiles);
+      if (isCancelled) return;
 
-    // Injected console bridge to capture console messages
-    const consoleBridge = `
-      <script>
-        (function() {
-          const originalLog = console.log;
-          const originalError = console.error;
-          const originalWarn = console.warn;
-          
-          function formatArgs(args) {
-            return args.map(arg => {
-              if (typeof arg === 'object') {
-                try { return JSON.stringify(arg); } catch(e) { return String(arg); }
-              }
-              return String(arg);
-            }).join(' ');
-          }
+      const htmlFile =
+        debouncedFiles.find((f) => f.language === 'html' || f.name.endsWith('.html')) ||
+        debouncedFiles.find((f) => f.kind === 'text') ||
+        debouncedFiles[0];
+      const cssFiles = debouncedFiles.filter((f) => f.language === 'css' || f.name.endsWith('.css'));
+      const jsFiles = debouncedFiles.filter((f) => f.language === 'js' || f.name.endsWith('.js'));
 
-          console.log = function(...args) {
-            window.parent.postMessage({ type: 'POCKETCODE_LIVE_LOG', level: 'log', message: formatArgs(args) }, '*');
-            originalLog.apply(console, args);
-          };
-          console.error = function(...args) {
-            window.parent.postMessage({ type: 'POCKETCODE_LIVE_LOG', level: 'error', message: formatArgs(args) }, '*');
-            originalError.apply(console, args);
-          };
-          console.warn = function(...args) {
-            window.parent.postMessage({ type: 'POCKETCODE_LIVE_LOG', level: 'warn', message: formatArgs(args) }, '*');
-            originalWarn.apply(console, args);
-          };
+      let rawHtml = htmlFile && htmlFile.content ? htmlFile.content : '<h1>PocketCode Preview</h1>';
+      const htmlPath = htmlFile ? htmlFile.path || htmlFile.name : 'index.html';
 
-          window.addEventListener('error', function(e) {
-            window.parent.postMessage({ type: 'POCKETCODE_LIVE_LOG', level: 'error', message: e.message + ' (' + e.filename + ':' + e.lineno + ')' }, '*');
-          });
-        })();
-      </script>
-    `;
+      // Rewrite HTML image assets (img src, video poster, link icon, style attributes)
+      let baseHtml = rewriteHtmlAssets(rawHtml, htmlPath, debouncedFiles);
 
-    // Combine CSS
-    const combinedCss = cssFiles.map((f) => `/* ${f.name} */\n${f.content}`).join('\n\n');
-    const cssTag = `<style id="pocketcode-live-css">\n${combinedCss}\n</style>`;
+      // Injected console bridge to capture console messages
+      const consoleBridge = `
+        <script>
+          (function() {
+            const originalLog = console.log;
+            const originalError = console.error;
+            const originalWarn = console.warn;
+            
+            function formatArgs(args) {
+              return args.map(arg => {
+                if (typeof arg === 'object') {
+                  try { return JSON.stringify(arg); } catch(e) { return String(arg); }
+                }
+                return String(arg);
+              }).join(' ');
+            }
 
-    // Combine JS
-    const combinedJs = jsFiles.map((f) => `// ${f.name}\n${f.content}`).join('\n\n');
-    const jsTag = `<script id="pocketcode-live-js">\n${combinedJs}\n</script>`;
+            console.log = function(...args) {
+              window.parent.postMessage({ type: 'POCKETCODE_LIVE_LOG', level: 'log', message: formatArgs(args) }, '*');
+              originalLog.apply(console, args);
+            };
+            console.error = function(...args) {
+              window.parent.postMessage({ type: 'POCKETCODE_LIVE_LOG', level: 'error', message: formatArgs(args) }, '*');
+              originalError.apply(console, args);
+            };
+            console.warn = function(...args) {
+              window.parent.postMessage({ type: 'POCKETCODE_LIVE_LOG', level: 'warn', message: formatArgs(args) }, '*');
+              originalWarn.apply(console, args);
+            };
 
-    // Remove local link and script tags to avoid 404s
-    for (const cssFile of cssFiles) {
-      const linkRegex = new RegExp(`<link[^>]+href=["'](?:\\./)?${cssFile.name}["'][^>]*>`, 'gi');
-      baseHtml = baseHtml.replace(linkRegex, '');
+            window.addEventListener('error', function(e) {
+              window.parent.postMessage({ type: 'POCKETCODE_LIVE_LOG', level: 'error', message: e.message + ' (' + e.filename + ':' + e.lineno + ')' }, '*');
+            });
+          })();
+        </script>
+      `;
+
+      // Combine and rewrite CSS url(...) with image Data URLs
+      const combinedCss = cssFiles
+        .map((f) => {
+          const rewritten = rewriteCssUrls(f.content || '', f.path || f.name, debouncedFiles);
+          return `/* ${f.name} */\n${rewritten}`;
+        })
+        .join('\n\n');
+      const cssTag = `<style id="pocketcode-live-css">\n${combinedCss}\n</style>`;
+
+      // Combine JS
+      const combinedJs = jsFiles.map((f) => `// ${f.name}\n${f.content || ''}`).join('\n\n');
+      const jsTag = `<script id="pocketcode-live-js">\n${combinedJs}\n</script>`;
+
+      // Remove local link and script tags to avoid 404s
+      for (const cssFile of cssFiles) {
+        const linkRegex = new RegExp(
+          `<link[^>]+href=["'](?:\\./)?${cssFile.name}["'][^>]*>`,
+          'gi'
+        );
+        baseHtml = baseHtml.replace(linkRegex, '');
+      }
+      for (const jsFile of jsFiles) {
+        const scriptRegex = new RegExp(
+          `<script[^>]+src=["'](?:\\./)?${jsFile.name}["'][^>]*>\\s*</script>`,
+          'gi'
+        );
+        baseHtml = baseHtml.replace(scriptRegex, '');
+      }
+
+      if (baseHtml.includes('</head>')) {
+        baseHtml = baseHtml.replace('</head>', `${consoleBridge}\n${cssTag}\n</head>`);
+      } else {
+        baseHtml = `${consoleBridge}\n${cssTag}\n${baseHtml}`;
+      }
+
+      if (baseHtml.includes('</body>')) {
+        baseHtml = baseHtml.replace('</body>', `${jsTag}\n</body>`);
+      } else {
+        baseHtml = `${baseHtml}\n${jsTag}`;
+      }
+
+      setRenderedSrcDoc(baseHtml);
     }
-    for (const jsFile of jsFiles) {
-      const scriptRegex = new RegExp(`<script[^>]+src=["'](?:\\./)?${jsFile.name}["'][^>]*>\\s*</script>`, 'gi');
-      baseHtml = baseHtml.replace(scriptRegex, '');
-    }
 
-    if (baseHtml.includes('</head>')) {
-      baseHtml = baseHtml.replace('</head>', `${consoleBridge}\n${cssTag}\n</head>`);
-    } else {
-      baseHtml = `${consoleBridge}\n${cssTag}\n${baseHtml}`;
-    }
-
-    if (baseHtml.includes('</body>')) {
-      baseHtml = baseHtml.replace('</body>', `${jsTag}\n</body>`);
-    } else {
-      baseHtml = `${baseHtml}\n${jsTag}`;
-    }
-
-    return baseHtml;
-  };
+    buildSrcDoc();
+    return () => {
+      isCancelled = true;
+    };
+  }, [debouncedFiles]);
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
@@ -220,7 +254,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
         <iframe
           key={reloadKey}
           ref={iframeRef}
-          srcDoc={generateSrcDoc()}
+          srcDoc={renderedSrcDoc}
           title="PocketCode Live Preview"
           sandbox="allow-scripts allow-modals"
           className="w-full h-full border-0 bg-white"

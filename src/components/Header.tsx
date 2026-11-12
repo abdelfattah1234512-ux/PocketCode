@@ -24,6 +24,8 @@ import {
 } from 'lucide-react';
 
 interface HeaderProps {
+  onToggleExplorer: () => void;
+  showExplorer: boolean;
   onOpenPreview: () => void;
   onToggleFind: () => void;
   isFindOpen: boolean;
@@ -56,6 +58,8 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
+  onToggleExplorer,
+  showExplorer,
   onOpenPreview,
   onToggleFind,
   isFindOpen,
@@ -126,12 +130,25 @@ export const Header: React.FC<HeaderProps> = ({
         isDark ? 'bg-neutral-900 border-neutral-800 text-white' : 'bg-neutral-100 border-neutral-200 text-neutral-900'
       }`}
     >
-      {/* Brand */}
+      {/* Brand & Explorer Toggle */}
       <div className="flex items-center gap-1.5 shrink-0">
-        <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center text-white font-bold text-[10px] shadow-xs">
-          &lt;/&gt;
-        </div>
-        <span className="font-bold text-xs tracking-tight hidden sm:inline">PocketCode</span>
+        <button
+          onClick={onToggleExplorer}
+          className={`h-7 px-2 rounded-md flex items-center gap-1.5 text-xs font-semibold border transition active:scale-95 ${
+            showExplorer
+              ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+              : isDark
+              ? 'bg-neutral-800 border-neutral-700 text-neutral-300 hover:text-white'
+              : 'bg-white border-neutral-300 text-neutral-700 hover:text-black'
+          }`}
+          title={showExplorer ? 'Hide Explorer (Files)' : 'Show Explorer (Files)'}
+          aria-label="Toggle file explorer"
+        >
+          <div className="w-4 h-4 rounded bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center text-white font-bold text-[8px] shadow-xs">
+            &lt;/&gt;
+          </div>
+          <span className="font-bold text-xs tracking-tight hidden sm:inline">PocketCode</span>
+        </button>
       </div>
 
       {/* Center Navbar: Quick Shortcut Keys Strip (Undo, Redo, Tab, Comment, Symbols) */}

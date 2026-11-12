@@ -168,23 +168,32 @@ console.log('PocketCode script initialized successfully!');`;
 export const INITIAL_FILES: ProjectFile[] = [
   {
     id: 'f-html',
+    path: 'index.html',
     name: 'index.html',
+    kind: 'text',
     language: 'html',
     content: DEFAULT_HTML,
+    size: DEFAULT_HTML.length,
     updatedAt: Date.now(),
   },
   {
     id: 'f-css',
+    path: 'styles.css',
     name: 'styles.css',
+    kind: 'text',
     language: 'css',
     content: DEFAULT_CSS,
+    size: DEFAULT_CSS.length,
     updatedAt: Date.now(),
   },
   {
     id: 'f-js',
+    path: 'script.js',
     name: 'script.js',
+    kind: 'text',
     language: 'js',
     content: DEFAULT_JS,
+    size: DEFAULT_JS.length,
     updatedAt: Date.now(),
   },
 ];
