@@ -1,0 +1,295 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'activeProjectId',
+          'settings',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidOptionalString(data, 'email', 256)
+        && isValidOptionalString(data, 'displayName', 120)
+        && isValidOptionalString(data, 'photoURL', 500)
+        && isValidOptionalString(data, 'activeProjectId', 128)
+        && (!('settings' in data) || (data.settings is map && data.settings.keys().size() <= 32))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLearningProgress(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'stars',
+          'completedIds',
+          'sandboxCodeByExercise',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'stars',
+          'completedIds',
+          'currentExerciseId',
+          'sandboxCodeByExercise',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.stars is int && data.stars >= 0 && data.stars <= 1000
+        && data.completedIds is list
+        && data.completedIds.size() <= 200
+        && (data.completedIds.size() == 0 || (data.completedIds[0] is string && data.completedIds[0].size() <= 128))
+        && isValidOptionalString(data, 'currentExerciseId', 128)
+        && data.sandboxCodeByExercise is map
+        && data.sandboxCodeByExercise.keys().size() <= 100
+        && data.clientUpdatedAt is number && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudProject(data, userId, projectId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'name',
+          'clientCreatedAt',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'uid',
+          'name',
+          'clientCreatedAt',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == projectId
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.clientCreatedAt is number && data.clientCreatedAt >= 0
+        && data.clientUpdatedAt is number && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudProjectFile(data, userId, projectId, fileId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'projectId',
+          'path',
+          'name',
+          'kind',
+          'size',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'uid',
+          'projectId',
+          'path',
+          'name',
+          'kind',
+          'content',
+          'mime',
+          'size',
+          'language',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == fileId
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.projectId)
+        && data.projectId == projectId
+        && data.path is string && data.path.size() >= 1 && data.path.size() <= 512
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.kind is string && data.kind in ['text', 'image']
+        && isValidOptionalString(data, 'content', 400000)
+        && isValidOptionalString(data, 'mime', 100)
+        && isValidOptionalString(data, 'language', 20)
+        && data.size is number && data.size >= 0 && data.size <= 50000000
+        && data.clientUpdatedAt is number && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function userDocExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        || existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function ownsProjectParent(userId, projectId) {
+      return (
+        exists(/databases/$(database)/documents/users/$(userId)/projects/$(projectId))
+        && get(/databases/$(database)/documents/users/$(userId)/projects/$(projectId)).data.uid == request.auth.uid
+      ) || (
+        existsAfter(/databases/$(database)/documents/users/$(userId)/projects/$(projectId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)/projects/$(projectId)).data.uid == request.auth.uid
+      );
+    }
+
+    // 3. Private Owner-Isolated User Profile & Preferences
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['activeProjectId', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['settings', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'activeProjectId', 'settings', 'updatedAt'])
+        );
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // 4. Learning Mode Progress (/users/{userId}/learning/{progressId})
+      match /learning/{progressId} {
+        allow get: if isValidId(userId) && progressId == 'progress' && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+        allow create: if isValidId(userId)
+          && progressId == 'progress'
+          && isOwner(userId)
+          && isValidLearningProgress(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId);
+        allow update: if isValidId(userId)
+          && progressId == 'progress'
+          && isOwner(userId)
+          && isValidLearningProgress(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['sandboxCodeByExercise', 'currentExerciseId', 'clientUpdatedAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['stars', 'completedIds', 'currentExerciseId', 'sandboxCodeByExercise', 'clientUpdatedAt', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && progressId == 'progress' && isOwner(userId);
+      }
+
+      // 5. User Projects (/users/{userId}/projects/{projectId})
+      match /projects/{projectId} {
+        allow get: if isValidId(userId) && isValidId(projectId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && isValidCloudProject(incoming(), userId, projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId);
+        allow update: if isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && isValidCloudProject(incoming(), userId, projectId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'clientUpdatedAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['clientUpdatedAt', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(projectId) && isOwner(userId);
+
+        // 6. Files within a Project (/users/{userId}/projects/{projectId}/files/{fileId})
+        match /files/{fileId} {
+          allow get: if isValidId(userId) && isValidId(projectId) && isValidId(fileId) && isOwner(userId);
+          allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+          allow create: if isValidId(userId)
+            && isValidId(projectId)
+            && isValidId(fileId)
+            && isOwner(userId)
+            && isValidCloudProjectFile(incoming(), userId, projectId, fileId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && ownsProjectParent(userId, projectId);
+          allow update: if isValidId(userId)
+            && isValidId(projectId)
+            && isValidId(fileId)
+            && isOwner(userId)
+            && isValidCloudProjectFile(incoming(), userId, projectId, fileId)
+            && incoming().id == existing().id
+            && incoming().uid == existing().uid
+            && incoming().projectId == existing().projectId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['content', 'size', 'clientUpdatedAt', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['path', 'name', 'language', 'clientUpdatedAt', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['path', 'name', 'kind', 'content', 'mime', 'size', 'language', 'clientUpdatedAt', 'updatedAt'])
+            );
+          allow delete: if isValidId(userId) && isValidId(projectId) && isValidId(fileId) && isOwner(userId);
+        }
+      }
+    }
+  }
+}

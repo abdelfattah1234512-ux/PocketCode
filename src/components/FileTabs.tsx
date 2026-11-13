@@ -11,7 +11,25 @@ import {
   Loader2,
 } from 'lucide-react';
 import { ProjectFile, UILanguage } from '../types/editor';
+import { useCursorStatus } from '../utils/editorStores';
 import { t } from '../utils/i18n';
+
+const CursorPositionBadge: React.FC<{ isDark: boolean }> = React.memo(({ isDark }) => {
+  const cursor = useCursorStatus();
+  return (
+    <span
+      data-testid="cursor-status"
+      dir="ltr"
+      className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded ${
+        isDark ? 'text-slate-400 bg-slate-900/80' : 'text-slate-600 bg-slate-100'
+      }`}
+    >
+      Ln {cursor.line}, Col {cursor.column}
+      {cursor.selectionLength > 0 ? ` (${cursor.selectionLength})` : ''}
+    </span>
+  );
+});
+CursorPositionBadge.displayName = 'CursorPositionBadge';
 
 interface FileTabsProps {
   files: ProjectFile[];
@@ -165,8 +183,9 @@ export const FileTabs: React.FC<FileTabsProps> = ({
         })}
       </div>
 
-      {/* Save Status Indicator */}
+      {/* Cursor & Save Status Indicator */}
       <div className="flex items-center gap-2 px-2 shrink-0 text-[11px] font-mono">
+        {activeFileId && <CursorPositionBadge isDark={isDark} />}
         {isSaving ? (
           <span className={`flex items-center gap-1 ${isDark ? 'text-cyan-400' : 'text-cyan-700'}`}>
             <Loader2 className="w-3 h-3 animate-spin" />

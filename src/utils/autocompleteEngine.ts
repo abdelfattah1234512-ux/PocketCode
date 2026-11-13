@@ -62,25 +62,38 @@ export type SubMode =
 const USAGE_STORAGE_KEY = 'pocketcode_usage_frequencies';
 const PATH_ATTRS = new Set(['src', 'href', 'poster', 'srcset', 'data-src']);
 
+let usageFrequenciesCache: Record<string, number> | null = null;
+let usageWriteTimer: ReturnType<typeof setTimeout> | null = null;
+
 export function getUsageFrequencies(): Record<string, number> {
-  if (typeof window === 'undefined' || !window.localStorage) return {};
+  if (usageFrequenciesCache !== null) return usageFrequenciesCache;
+  if (typeof window === 'undefined' || !window.localStorage) {
+    usageFrequenciesCache = {};
+    return usageFrequenciesCache;
+  }
   try {
     const raw = localStorage.getItem(USAGE_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    usageFrequenciesCache = raw ? JSON.parse(raw) : {};
   } catch {
-    return {};
+    usageFrequenciesCache = {};
   }
+  return usageFrequenciesCache!;
 }
 
 export function recordUsage(itemLabel: string): void {
+  const freqs = getUsageFrequencies();
+  freqs[itemLabel] = (freqs[itemLabel] || 0) + 1;
+
   if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    const freqs = getUsageFrequencies();
-    freqs[itemLabel] = (freqs[itemLabel] || 0) + 1;
-    localStorage.setItem(USAGE_STORAGE_KEY, JSON.stringify(freqs));
-  } catch {
-    // Ignore storage errors
-  }
+  if (usageWriteTimer !== null) clearTimeout(usageWriteTimer);
+  usageWriteTimer = setTimeout(() => {
+    usageWriteTimer = null;
+    try {
+      localStorage.setItem(USAGE_STORAGE_KEY, JSON.stringify(usageFrequenciesCache || {}));
+    } catch {
+      // Ignore storage errors
+    }
+  }, 500);
 }
 
 const VOID_ELEMENTS = new Set([

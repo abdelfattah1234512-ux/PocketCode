@@ -84,8 +84,11 @@ export function createPocketCodeCompletionSource(options: CompletionSourceOption
     const lineBefore = line.text.slice(0, pos - line.from);
     const textBeforeStart = Math.max(0, pos - 16_000);
     const fullTextBefore = state.doc.sliceString(textBeforeStart, pos);
-    const fullText = state.doc.length <= 60_000 ? state.doc.toString() : fullTextBefore;
     const language = options.getLanguage();
+    const fullText =
+      language === 'js'
+        ? state.doc.sliceString(Math.max(0, pos - 24_000), Math.min(state.doc.length, pos + 12_000))
+        : fullTextBefore;
 
     // Require either explicit Ctrl+Space OR at least 1 typed character / trigger character
     const wordMatch = lineBefore.match(/([a-zA-Z0-9_\-:#\.\>\*\+!@\/]+)$/);

@@ -1,0 +1,242 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile, active project pointer, and synced editor preferences (never includes local API keys).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication user UID."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "Verified Google account email (owner-private PII)."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name from Google account."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Profile avatar URL from Google account."
+        },
+        "activeProjectId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Last active project ID for seamless resume across devices."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Editor preferences map (theme, language, fontSize, fontFamily, tabSize, toggles)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "createdAt", "updatedAt"]
+    },
+    "LearningProgressDoc": {
+      "title": "LearningProgressDoc",
+      "description": "User's interactive offline/online learning mode stars, completed exercises, current lesson, and sandbox code.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID."
+        },
+        "stars": {
+          "type": "number",
+          "description": "Total earned stars."
+        },
+        "completedIds": {
+          "type": "array",
+          "description": "Bounded list of completed exercise IDs (max 200)."
+        },
+        "currentExerciseId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Most recently opened exercise ID or empty string."
+        },
+        "sandboxCodeByExercise": {
+          "type": "object",
+          "description": "Native Firestore Map keyed by exercise ID holding { html, css, js } strings."
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Client epoch ms used to resolve offline vs cloud sync conflicts."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "stars", "completedIds", "sandboxCodeByExercise", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudProject": {
+      "title": "CloudProject",
+      "description": "A coding project belonging to an authenticated PocketCode user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique project ID."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase UID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Human-readable project name."
+        },
+        "clientCreatedAt": {
+          "type": "number",
+          "description": "Client creation epoch ms."
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Client modification epoch ms."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["id", "uid", "name", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudProjectFile": {
+      "title": "CloudProjectFile",
+      "description": "A source file inside a user's project. Text content is capped safely under Firestore's 1MB limit.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique file ID."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase UID."
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent project ID."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Relative normalized file path."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "File basename."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["text", "image"],
+          "description": "File kind."
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 400000,
+          "description": "UTF-8 source content for text files."
+        },
+        "mime": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optional MIME type."
+        },
+        "size": {
+          "type": "number",
+          "description": "Byte/character size."
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Editor language mode."
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Client modification epoch ms for offline/cloud conflict resolution."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["id", "uid", "projectId", "path", "name", "kind", "size", "clientUpdatedAt", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile, settings, and active project pointer."
+    },
+    "/users/{userId}/learning/{progressId}": {
+      "schema": { "$ref": "#/entities/LearningProgressDoc" },
+      "description": "Owner-only learning mode progress document (`progress`)."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/CloudProject" },
+      "description": "Owner-only projects belonging to the signed-in user."
+    },
+    "/users/{userId}/projects/{projectId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/CloudProjectFile" },
+      "description": "Owner-only source files belonging to a parent CloudProject."
+    }
+  }
+}

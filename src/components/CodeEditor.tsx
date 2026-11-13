@@ -82,10 +82,25 @@ import { parseSnippetText } from '../utils/snippets';
 import { cssColorPickerExtension } from '../utils/colorPickerExtension';
 import { autoRenameHtmlTagExtension } from '../utils/tagAutoRenameExtension';
 import { buildSearchRegex } from '../utils/projectSearch';
+import {
+  createDebouncedTextSync,
+  computeMinimalDiffChange,
+  DebouncedTextSyncController,
+} from '../utils/editorPerformance';
+import {
+  setContextualValuesSnapshot,
+  setCursorStatusSnapshot,
+  hasContextualValueSubscribers,
+  hasCursorStatusSubscribers,
+} from '../utils/editorStores';
 
 export interface CodeEditorHandle {
   insertText: (text: string, cursorOffsetDelta?: number) => void;
-  replaceDocumentContent: (newContent: string) => void;
+  replaceDocument: (newContent: string) => void;
+  applyFormatted: (formattedContent: string, cursorOffset?: number) => void;
+  flush: () => void;
+  getContent: () => string;
+  getCursorOffset: () => number;
   handleTab: () => void;
   handleUndo: () => boolean;
   handleRedo: () => boolean;
@@ -114,55 +129,46 @@ export interface CodeEditorHandle {
 interface CodeEditorProps {
   file: ProjectFile;
   allFiles: ProjectFile[];
-  onChangeContent: (content: string) => void;
-  onContextualValuesChange?: (state: ContextualValuesState) => void;
+  onChangeContent: (fileId: string, content: string) => void;
   effectiveTheme: 'dark' | 'light';
   settings: EditorSettings;
+  cacheKey?: string;
 }
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
-  ({ file, allFiles, onChangeContent, onContextualValuesChange, effectiveTheme, settings }, ref) => {
+  ({ file, allFiles, onChangeContent, effectiveTheme, settings, cacheKey }, ref) => {
+    const resolvedCacheKey = cacheKey || `${file.projectId || 'default'}::${file.id}`;
+
     const containerRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const stateCacheRef = useRef<Map<string, EditorState>>(new Map());
+    const scrollCacheRef = useRef<Map<string, { top: number; left: number }>>(new Map());
+    const activeCacheKeyRef = useRef<string>(resolvedCacheKey);
 
-    // Live refs so CodeMirror closures never go stale without re-mounting
-    const fileRef = useRef(file);
-    fileRef.current = file;
-    const allFilesRef = useRef(allFiles);
-    allFilesRef.current = allFiles;
-    const settingsRef = useRef(settings);
-    settingsRef.current = settings;
-    const onChangeRef = useRef(onChangeContent);
-    onChangeRef.current = onChangeContent;
-    const onContextualValuesChangeRef = useRef(onContextualValuesChange);
-    onContextualValuesChangeRef.current = onContextualValuesChange;
+    // Keep latest props in one ref so long-lived CodeMirror closures never capture stale values
+    const latestRef = useRef({
+      file,
+      allFiles,
+      onChangeContent,
+      effectiveTheme,
+      settings,
+      cacheKey: resolvedCacheKey,
+    });
+    latestRef.current = {
+      file,
+      allFiles,
+      onChangeContent,
+      effectiveTheme,
+      settings,
+      cacheKey: resolvedCacheKey,
+    };
+
+    const suppressOnChangeRef = useRef(false);
     const placeholdersRef = useRef<number[]>([]);
     const dismissedPosRef = useRef<number | null>(null);
     const navCompletionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-    const computeContextualState = (view: EditorView): ContextualValuesState => {
-      const pos = view.state.selection.main.head;
-      const line = view.state.doc.lineAt(pos);
-      const lineBefore = line.text.slice(0, pos - line.from);
-      const wordMatch = lineBefore.match(/([a-zA-Z0-9_\-:#\.\>\*\+!@\/]+)$/);
-      const wordBefore = wordMatch ? wordMatch[1] : '';
-      const textBeforeStart = Math.max(0, pos - 16_000);
-      const fullTextBefore = view.state.doc.sliceString(textBeforeStart, pos);
-      const fullText = view.state.doc.length <= 60_000 ? view.state.doc.toString() : fullTextBefore;
-      const lang = fileRef.current.language;
-      const languageMode: LanguageMode = lang === 'css' ? 'css' : lang === 'html' ? 'html' : 'js';
-
-      return getContextualValuesForCursor({
-        language: languageMode,
-        lineBefore,
-        wordBefore,
-        fullTextBefore,
-        fullText,
-        files: allFilesRef.current,
-        currentFilePath: fileRef.current.path || fileRef.current.name,
-        maxItems: 24,
-      });
-    };
+    const telemetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const textSyncRef = useRef<DebouncedTextSyncController | null>(null);
 
     // Compartments for hot-reconfiguring extensions cleanly
     const languageConf = useRef(new Compartment());
@@ -234,17 +240,115 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       });
     };
 
+    const computeContextualState = (view: EditorView): ContextualValuesState => {
+      const { file: curFile, allFiles: curFiles } = latestRef.current;
+      const pos = view.state.selection.main.head;
+      const line = view.state.doc.lineAt(pos);
+      const lineBefore = line.text.slice(0, pos - line.from);
+      const wordMatch = lineBefore.match(/([a-zA-Z0-9_\-:#\.\>\*\+!@\/]+)$/);
+      const wordBefore = wordMatch ? wordMatch[1] : '';
+      const textBeforeStart = Math.max(0, pos - 12_000);
+      const fullTextBefore = view.state.doc.sliceString(textBeforeStart, pos);
+      const lang = curFile.language;
+      const languageMode: LanguageMode = lang === 'css' ? 'css' : lang === 'html' ? 'html' : 'js';
+
+      // Never call doc.toString() here: slice a bounded window for JS locals only
+      const fullText =
+        languageMode === 'js'
+          ? view.state.doc.sliceString(
+              Math.max(0, pos - 12_000),
+              Math.min(view.state.doc.length, pos + 6_000)
+            )
+          : fullTextBefore;
+
+      return getContextualValuesForCursor({
+        language: languageMode,
+        lineBefore,
+        wordBefore,
+        fullTextBefore,
+        fullText,
+        files: curFiles,
+        currentFilePath: curFile.path || curFile.name,
+        maxItems: 24,
+      });
+    };
+
+    const publishCursorTelemetry = (view: EditorView, maybeAutoPopup: boolean) => {
+      if (hasCursorStatusSubscribers()) {
+        const sel = view.state.selection.main;
+        const line = view.state.doc.lineAt(sel.head);
+        setCursorStatusSnapshot({
+          line: line.number,
+          column: sel.head - line.from + 1,
+          selectionLength: Math.abs(sel.to - sel.from),
+        });
+      }
+
+      if (!hasContextualValueSubscribers() && !maybeAutoPopup) return;
+
+      const ctxState = computeContextualState(view);
+      setContextualValuesSnapshot(ctxState);
+
+      const head = view.state.selection.main.head;
+      const curSettings = latestRef.current.settings;
+      if (
+        maybeAutoPopup &&
+        ctxState.isValuePosition &&
+        ctxState.isEmptySlot &&
+        ctxState.values.length > 0 &&
+        view.hasFocus &&
+        curSettings.autocompleteEnabled &&
+        curSettings.autocompleteAutoShow &&
+        dismissedPosRef.current !== head &&
+        completionStatus(view.state) !== 'active'
+      ) {
+        if (navCompletionTimerRef.current) clearTimeout(navCompletionTimerRef.current);
+        navCompletionTimerRef.current = setTimeout(() => {
+          const v = viewRef.current;
+          if (!v || !v.hasFocus) return;
+          if (
+            v.state.selection.main.head === head &&
+            dismissedPosRef.current !== head &&
+            completionStatus(v.state) !== 'active'
+          ) {
+            startCompletion(v);
+          }
+        }, 40);
+      }
+    };
+
+    const scheduleTelemetryUpdate = (view: EditorView, maybeAutoPopup: boolean) => {
+      // Update lightweight Ln/Col immediately via O(log n) lineAt (zero string copy)
+      if (hasCursorStatusSubscribers()) {
+        const sel = view.state.selection.main;
+        const line = view.state.doc.lineAt(sel.head);
+        setCursorStatusSnapshot({
+          line: line.number,
+          column: sel.head - line.from + 1,
+          selectionLength: Math.abs(sel.to - sel.from),
+        });
+      }
+
+      if (telemetryTimerRef.current) clearTimeout(telemetryTimerRef.current);
+      telemetryTimerRef.current = setTimeout(() => {
+        telemetryTimerRef.current = null;
+        const v = viewRef.current;
+        if (v) publishCursorTelemetry(v, maybeAutoPopup);
+      }, 120);
+    };
+
     const buildAutocompleteExtension = (s: EditorSettings) => {
       if (!s.autocompleteEnabled) return [];
       const completionSource = createPocketCodeCompletionSource({
         getLanguage: () => {
-          const lang = fileRef.current.language;
+          const lang = latestRef.current.file.language;
           return lang === 'css' ? 'css' : lang === 'html' ? 'html' : 'js';
         },
-        getFiles: () => allFilesRef.current,
-        getCurrentFilePath: () => fileRef.current.path || fileRef.current.name,
-        getMaxItems: () => settingsRef.current.autocompleteMaxItems || 50,
-        getEnabled: () => settingsRef.current.autocompleteEnabled,
+        getFiles: () => latestRef.current.allFiles,
+        getCurrentFilePath: () =>
+          latestRef.current.file.path || latestRef.current.file.name,
+        getMaxItems: () => latestRef.current.settings.autocompleteMaxItems || 50,
+        getEnabled: () => latestRef.current.settings.autocompleteEnabled,
         onPlaceholdersSet: (positions) => {
           placeholdersRef.current = positions;
         },
@@ -261,7 +365,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           if (typeof window !== 'undefined' && window.innerWidth <= 640) {
             const spaceBelow = window.innerHeight - list.bottom;
             const placeBelow = spaceBelow >= 170 || list.top < 140;
-            const leftShift = list.right > window.innerWidth - 16 ? 'right: 0; left: auto;' : 'left: 0; right: auto;';
+            const leftShift =
+              list.right > window.innerWidth - 16 ? 'right: 0; left: auto;' : 'left: 0; right: auto;';
             return {
               style: placeBelow
                 ? `${leftShift} top: 100%; bottom: auto; margin-top: 6px;`
@@ -281,14 +386,14 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       });
     };
 
-    // Mount CodeMirror once
-    useEffect(() => {
-      if (!containerRef.current) return;
-      const s = settingsRef.current;
-
+    const createEditorStateForFile = (
+      targetFile: ProjectFile,
+      s: EditorSettings,
+      themeMode: 'dark' | 'light'
+    ): EditorState => {
       const lintExtension = linter(
         (view) => {
-          const currentFile = fileRef.current;
+          const currentFile = latestRef.current.file;
           if (currentFile.kind !== 'text' && currentFile.language !== 'html') {
             return [];
           }
@@ -296,11 +401,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           const res = validateCode(docText, currentFile.language || 'html');
           return toCodeMirrorDiagnostics(view.state.doc, res.errors);
         },
-        { delay: 350 }
+        { delay: 450 }
       );
 
-      const startState = EditorState.create({
-        doc: file.content || '',
+      return EditorState.create({
+        doc: targetFile.content || '',
         extensions: [
           lineNumbersConf.current.of(s.lineNumbers ? lineNumbers() : []),
           highlightActiveLineGutter(),
@@ -323,15 +428,21 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           EditorState.allowMultipleSelections.of(true),
           wordWrapConf.current.of(s.wordWrap ? EditorView.lineWrapping : []),
           syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-          languageConf.current.of(getLanguageExtension(file.language, s.autoCloseTags)),
-          themeConf.current.of(effectiveTheme === 'dark' ? oneDark : []),
-          fontConf.current.of(getVisualTheme(s.fontSize, s.fontFamily, effectiveTheme === 'dark')),
+          languageConf.current.of(
+            getLanguageExtension(targetFile.language, s.autoCloseTags)
+          ),
+          themeConf.current.of(themeMode === 'dark' ? oneDark : []),
+          fontConf.current.of(
+            getVisualTheme(s.fontSize, s.fontFamily, themeMode === 'dark')
+          ),
           autocompleteConf.current.of(buildAutocompleteExtension(s)),
           tagRenameConf.current.of(
-            file.language === 'html' && s.autoCloseTags ? autoRenameHtmlTagExtension : []
+            targetFile.language === 'html' && s.autoCloseTags ? autoRenameHtmlTagExtension : []
           ),
           colorPickerConf.current.of(
-            file.language === 'css' || file.language === 'html' ? cssColorPickerExtension : []
+            targetFile.language === 'css' || targetFile.language === 'html'
+              ? cssColorPickerExtension
+              : []
           ),
           keymap.of([
             ...completionKeymap,
@@ -365,7 +476,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
                     return true;
                   }
                 }
-                const spaces = ' '.repeat(settingsRef.current.tabSize || 2);
+                const spaces = ' '.repeat(latestRef.current.settings.tabSize || 2);
                 view.dispatch(view.state.update(view.state.replaceSelection(spaces)));
                 return true;
               },
@@ -391,93 +502,146 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
               dismissedPosRef.current = null;
-              onChangeRef.current(update.state.doc.toString());
+              if (!suppressOnChangeRef.current) {
+                textSyncRef.current?.markDirty(latestRef.current.file.id, () =>
+                  update.state.doc.toString()
+                );
+              }
             }
+
             if (update.docChanged || update.selectionSet) {
               const head = update.state.selection.main.head;
-              if (update.selectionSet && dismissedPosRef.current !== null && head !== dismissedPosRef.current) {
-                dismissedPosRef.current = null;
-              }
-              const ctxState = computeContextualState(update.view);
-              onContextualValuesChangeRef.current?.(ctxState);
-
-              // Auto-show compatible value popup when cursor navigates into an empty value slot (e.g. `text-align: |;`)
               if (
                 update.selectionSet &&
-                !update.docChanged &&
-                ctxState.isValuePosition &&
-                ctxState.isEmptySlot &&
-                ctxState.values.length > 0 &&
-                update.view.hasFocus &&
-                settingsRef.current.autocompleteEnabled &&
-                settingsRef.current.autocompleteAutoShow &&
-                dismissedPosRef.current !== head &&
-                completionStatus(update.state) !== 'active'
+                dismissedPosRef.current !== null &&
+                head !== dismissedPosRef.current
               ) {
-                if (navCompletionTimerRef.current) clearTimeout(navCompletionTimerRef.current);
-                navCompletionTimerRef.current = setTimeout(() => {
-                  const v = viewRef.current;
-                  if (!v || !v.hasFocus) return;
-                  if (
-                    v.state.selection.main.head === head &&
-                    dismissedPosRef.current !== head &&
-                    completionStatus(v.state) !== 'active'
-                  ) {
-                    startCompletion(v);
-                  }
-                }, 40);
+                dismissedPosRef.current = null;
               }
+              scheduleTelemetryUpdate(update.view, update.selectionSet && !update.docChanged);
             }
           }),
         ],
       });
+    };
+
+    // Mount ONE persistent EditorView for the lifetime of CodeEditor
+    useEffect(() => {
+      if (!containerRef.current) return;
+
+      const syncCtrl = createDebouncedTextSync({
+        debounceMs: 250,
+        maxWaitMs: 2000,
+        onSync: (fileId, content) => {
+          latestRef.current.onChangeContent(fileId, content);
+        },
+      });
+      syncCtrl.setActiveFileId(latestRef.current.file.id);
+      textSyncRef.current = syncCtrl;
+
+      const initialState = createEditorStateForFile(
+        latestRef.current.file,
+        latestRef.current.settings,
+        latestRef.current.effectiveTheme
+      );
+      stateCacheRef.current.set(latestRef.current.cacheKey, initialState);
+      activeCacheKeyRef.current = latestRef.current.cacheKey;
 
       const view = new EditorView({
-        state: startState,
+        state: initialState,
         parent: containerRef.current,
       });
-
       viewRef.current = view;
-      onContextualValuesChangeRef.current?.(computeContextualState(view));
+      publishCursorTelemetry(view, false);
 
       return () => {
+        syncCtrl.flush();
+        syncCtrl.cancel();
         if (navCompletionTimerRef.current) clearTimeout(navCompletionTimerRef.current);
+        if (telemetryTimerRef.current) clearTimeout(telemetryTimerRef.current);
         view.destroy();
         viewRef.current = null;
+        stateCacheRef.current.clear();
+        scrollCacheRef.current.clear();
       };
     }, []);
 
-    // Sync active file changes & language extensions
+    // Switch cached EditorState on file/tab switch WITHOUT destroying EditorView
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
-      const s = settingsRef.current;
-      const currentDoc = view.state.doc.toString();
-      const targetContent = file.content || '';
 
-      const effects = [
-        languageConf.current.reconfigure(getLanguageExtension(file.language, s.autoCloseTags)),
-        tagRenameConf.current.reconfigure(
-          file.language === 'html' && s.autoCloseTags ? autoRenameHtmlTagExtension : []
-        ),
-        colorPickerConf.current.reconfigure(
-          file.language === 'css' || file.language === 'html' ? cssColorPickerExtension : []
-        ),
-      ];
+      const prevKey = activeCacheKeyRef.current;
+      const nextKey = resolvedCacheKey;
 
-      if (currentDoc !== targetContent) {
-        view.dispatch({
-          changes: { from: 0, to: currentDoc.length, insert: targetContent },
-          effects,
+      if (prevKey !== nextKey) {
+        // Flush pending edits under the PREVIOUS fileId before switching
+        textSyncRef.current?.flush();
+        textSyncRef.current?.setActiveFileId(file.id);
+
+        // Save previous tab's EditorState & scroll offsets
+        stateCacheRef.current.set(prevKey, view.state);
+        scrollCacheRef.current.set(prevKey, {
+          top: view.scrollDOM.scrollTop,
+          left: view.scrollDOM.scrollLeft,
         });
-        placeholdersRef.current = [];
-      } else {
-        view.dispatch({ effects });
-      }
-      onContextualValuesChangeRef.current?.(computeContextualState(view));
-    }, [file.id, file.language]);
 
-    // Sync theme, font size, font family
+        activeCacheKeyRef.current = nextKey;
+        placeholdersRef.current = [];
+        dismissedPosRef.current = null;
+
+        const targetContent = file.content || '';
+        let nextState = stateCacheRef.current.get(nextKey);
+
+        if (
+          nextState &&
+          (nextState.doc.length !== targetContent.length ||
+            nextState.doc.toString() !== targetContent)
+        ) {
+          // Document changed externally while tab was inactive — rebuild clean state
+          nextState = undefined;
+          stateCacheRef.current.delete(nextKey);
+        }
+
+        if (!nextState) {
+          nextState = createEditorStateForFile(file, latestRef.current.settings, effectiveTheme);
+          stateCacheRef.current.set(nextKey, nextState);
+        }
+
+        view.setState(nextState);
+
+        const savedScroll = scrollCacheRef.current.get(nextKey);
+        if (savedScroll) {
+          requestAnimationFrame(() => {
+            if (viewRef.current && activeCacheKeyRef.current === nextKey) {
+              viewRef.current.scrollDOM.scrollTop = savedScroll.top;
+              viewRef.current.scrollDOM.scrollLeft = savedScroll.left;
+            }
+          });
+        }
+      }
+
+      const s = latestRef.current.settings;
+      view.dispatch({
+        effects: [
+          languageConf.current.reconfigure(getLanguageExtension(file.language, s.autoCloseTags)),
+          tagRenameConf.current.reconfigure(
+            file.language === 'html' && s.autoCloseTags ? autoRenameHtmlTagExtension : []
+          ),
+          colorPickerConf.current.reconfigure(
+            file.language === 'css' || file.language === 'html' ? cssColorPickerExtension : []
+          ),
+          themeConf.current.reconfigure(effectiveTheme === 'dark' ? oneDark : []),
+          fontConf.current.reconfigure(
+            getVisualTheme(s.fontSize, s.fontFamily, effectiveTheme === 'dark')
+          ),
+        ],
+      });
+
+      publishCursorTelemetry(view, false);
+    }, [resolvedCacheKey, file.id, file.language]);
+
+    // Sync theme, font size, font family cleanly via Compartments
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
@@ -491,7 +655,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       });
     }, [effectiveTheme, settings.fontSize, settings.fontFamily]);
 
-    // Sync wordWrap, lineNumbers, tabSize, autoClose, autocomplete settings
+    // Sync wordWrap, lineNumbers, tabSize, autoClose, autocomplete settings via Compartments
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
@@ -530,6 +694,18 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         viewRef.current?.focus();
       },
 
+      flush: () => {
+        textSyncRef.current?.flush();
+      },
+
+      getContent: () => {
+        return viewRef.current ? viewRef.current.state.doc.toString() : latestRef.current.file.content || '';
+      },
+
+      getCursorOffset: () => {
+        return viewRef.current ? viewRef.current.state.selection.main.head : 0;
+      },
+
       insertText: (text: string, cursorOffsetDelta = 0) => {
         const view = viewRef.current;
         if (!view) return;
@@ -543,16 +719,41 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         view.focus();
       },
 
-      replaceDocumentContent: (newContent: string) => {
+      // External replacement (must NOT echo back into onChangeContent)
+      replaceDocument: (newContent: string) => {
         const view = viewRef.current;
         if (!view) return;
         const currentDoc = view.state.doc.toString();
+        textSyncRef.current?.cancel();
         if (currentDoc === newContent) return;
         const head = Math.min(view.state.selection.main.head, newContent.length);
+        suppressOnChangeRef.current = true;
+        try {
+          view.dispatch({
+            changes: { from: 0, to: currentDoc.length, insert: newContent },
+            selection: { anchor: head, head },
+          });
+        } finally {
+          suppressOnChangeRef.current = false;
+        }
+      },
+
+      // Normal undoable formatting diff edit replacing only the changed middle part
+      applyFormatted: (formattedContent: string, cursorOffset?: number) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const currentDoc = view.state.doc.toString();
+        const diff = computeMinimalDiffChange(currentDoc, formattedContent);
+        if (!diff) return;
+        const nextAnchor = Math.min(
+          cursorOffset ?? view.state.selection.main.head,
+          formattedContent.length
+        );
         view.dispatch({
-          changes: { from: 0, to: currentDoc.length, insert: newContent },
-          selection: { anchor: head, head },
+          changes: diff,
+          selection: { anchor: nextAnchor, head: nextAnchor },
         });
+        textSyncRef.current?.flush();
       },
 
       handleTab: () => {
@@ -574,7 +775,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
             return;
           }
         }
-        const spaces = ' '.repeat(settingsRef.current.tabSize || 2);
+        const spaces = ' '.repeat(latestRef.current.settings.tabSize || 2);
         const { from, to } = view.state.selection.main;
         view.dispatch({
           changes: { from, to, insert: spaces },

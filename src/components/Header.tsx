@@ -20,9 +20,22 @@ import {
   FileSearch,
   Globe,
   Sparkles,
+  Cloud,
+  CloudOff,
+  LogOut,
+  RefreshCw,
 } from 'lucide-react';
 import { UILanguage } from '../types/editor';
 import { t } from '../utils/i18n';
+
+export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
+
+export interface CloudAccountUser {
+  uid: string;
+  displayName: string | null;
+  email: string | null;
+  photoURL: string | null;
+}
 
 interface HeaderProps {
   onToggleExplorer: () => void;
@@ -54,6 +67,12 @@ interface HeaderProps {
   onOpenLiveChrome: () => void;
   aiEnabled?: boolean;
   onOpenAiAssistant?: () => void;
+  cloudUser?: CloudAccountUser | null;
+  cloudSyncStatus?: CloudSyncStatus;
+  isAuthBusy?: boolean;
+  onSignInGoogle?: () => void;
+  onSignOutGoogle?: () => void;
+  onSyncCloudNow?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -86,15 +105,26 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenLiveChrome,
   aiEnabled,
   onOpenAiAssistant,
+  cloudUser,
+  cloudSyncStatus = 'idle',
+  isAuthBusy = false,
+  onSignInGoogle,
+  onSignOutGoogle,
+  onSyncCloudNow,
 }) => {
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement>(null);
+  const accountContainerRef = useRef<HTMLDivElement>(null);
   const isDark = theme === 'dark';
 
   useEffect(() => {
     const close = (e: MouseEvent) => {
       if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
         setShowMoreMenu(false);
+      }
+      if (accountContainerRef.current && !accountContainerRef.current.contains(e.target as Node)) {
+        setShowAccountMenu(false);
       }
     };
     window.addEventListener('click', close);
@@ -280,6 +310,176 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <Sliders className="w-3.5 h-3.5" />
         </button>
+
+        {/* Google Account & Cloud Sync */}
+        {onSignInGoogle && (
+          <div ref={accountContainerRef} className="relative shrink-0">
+            {cloudUser ? (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowAccountMenu((v) => !v);
+                    setShowMoreMenu(false);
+                  }}
+                  data-testid="google-account-button"
+                  aria-label={cloudUser.displayName || cloudUser.email || 'Google Account'}
+                  title={`${cloudUser.displayName || cloudUser.email || 'Google Account'} (${
+                    cloudSyncStatus === 'syncing'
+                      ? t(language, 'cloudSyncing')
+                      : cloudSyncStatus === 'error'
+                      ? t(language, 'cloudError')
+                      : t(language, 'cloudSynced')
+                  })`}
+                  className={`h-7 px-1.5 rounded-full border flex items-center gap-1.5 transition shrink-0 ${
+                    isDark
+                      ? 'bg-neutral-800 border-neutral-700 hover:border-neutral-500 text-neutral-100'
+                      : 'bg-slate-100 border-slate-300 hover:border-slate-400 text-slate-900'
+                  }`}
+                >
+                  {cloudUser.photoURL ? (
+                    <img
+                      src={cloudUser.photoURL}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="w-4 h-4 rounded-full object-cover shrink-0"
+                    />
+                  ) : (
+                    <span className="w-4 h-4 rounded-full bg-sky-600 text-white text-[9px] font-bold flex items-center justify-center shrink-0">
+                      {(cloudUser.displayName || cloudUser.email || 'G')[0].toUpperCase()}
+                    </span>
+                  )}
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      cloudSyncStatus === 'syncing'
+                        ? 'bg-sky-400 animate-pulse'
+                        : cloudSyncStatus === 'error'
+                        ? 'bg-amber-400'
+                        : 'bg-emerald-400'
+                    }`}
+                  />
+                </button>
+
+                {showAccountMenu && (
+                  <div
+                    className={`absolute end-0 top-full mt-1.5 w-64 p-3 rounded-xl shadow-2xl border z-50 text-xs space-y-2.5 ${
+                      isDark
+                        ? 'bg-neutral-900 border-neutral-700 text-neutral-100'
+                        : 'bg-white border-slate-200 text-slate-900'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      {cloudUser.photoURL ? (
+                        <img
+                          src={cloudUser.photoURL}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-8 h-8 rounded-full object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-8 h-8 rounded-full bg-sky-600 text-white font-bold flex items-center justify-center shrink-0">
+                          {(cloudUser.displayName || cloudUser.email || 'G')[0].toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-bold truncate">
+                          {cloudUser.displayName || 'PocketCode User'}
+                        </div>
+                        {cloudUser.email && (
+                          <div className="text-[11px] opacity-70 truncate" dir="ltr">
+                            {cloudUser.email}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      className={`px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-[11px] font-medium ${
+                        cloudSyncStatus === 'error'
+                          ? 'bg-amber-500/15 text-amber-400'
+                          : cloudSyncStatus === 'syncing'
+                          ? 'bg-sky-500/15 text-sky-400'
+                          : isDark
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-emerald-50 text-emerald-700'
+                      }`}
+                    >
+                      {cloudSyncStatus === 'error' ? (
+                        <CloudOff className="w-3.5 h-3.5 shrink-0" />
+                      ) : cloudSyncStatus === 'syncing' ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Cloud className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {cloudSyncStatus === 'syncing'
+                          ? t(language, 'cloudSyncing')
+                          : cloudSyncStatus === 'error'
+                          ? t(language, 'cloudError')
+                          : t(language, 'cloudSynced')}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col gap-1 pt-0.5">
+                      {onSyncCloudNow && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAccountMenu(false);
+                            onSyncCloudNow();
+                          }}
+                          className={`w-full px-2.5 py-2 rounded-lg text-start flex items-center gap-2 font-medium transition ${
+                            isDark ? 'hover:bg-neutral-800 text-sky-300' : 'hover:bg-slate-100 text-sky-700'
+                          }`}
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>{t(language, 'cloudSyncNow')}</span>
+                        </button>
+                      )}
+                      {onSignOutGoogle && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAccountMenu(false);
+                            onSignOutGoogle();
+                          }}
+                          className={`w-full px-2.5 py-2 rounded-lg text-start flex items-center gap-2 font-medium transition ${
+                            isDark ? 'hover:bg-rose-500/15 text-rose-400' : 'hover:bg-rose-50 text-rose-600'
+                          }`}
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                          <span>{t(language, 'signOut')}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={isAuthBusy}
+                onClick={onSignInGoogle}
+                data-testid="google-signin-button"
+                aria-label={t(language, 'signInGoogle')}
+                title={t(language, 'signInGoogle')}
+                className={`h-7 px-2 rounded-md border flex items-center gap-1.5 text-[11px] font-semibold transition active:scale-95 disabled:opacity-50 shrink-0 ${
+                  isDark
+                    ? 'bg-neutral-800 border-neutral-700 text-neutral-100 hover:bg-neutral-700'
+                    : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100 shadow-2xs'
+                }`}
+              >
+                <span className="w-3.5 h-3.5 rounded-full bg-white flex items-center justify-center text-[9px] font-extrabold text-sky-600 border border-slate-200 shrink-0">
+                  G
+                </span>
+                <span className="hidden lg:inline">
+                  {isAuthBusy ? t(language, 'signingIn') : t(language, 'signInGoogle')}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* More Actions Menu */}
         <div ref={menuContainerRef} className="relative shrink-0">

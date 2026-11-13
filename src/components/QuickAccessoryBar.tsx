@@ -15,7 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import { UILanguage } from '../types/editor';
-import { AutocompleteSuggestion, ContextualValuesState } from '../utils/autocompleteEngine';
+import { AutocompleteSuggestion } from '../utils/autocompleteEngine';
+import { useContextualValues } from '../utils/editorStores';
 import { t } from '../utils/i18n';
 import {
   subscribePwaUpdates,
@@ -30,7 +31,6 @@ interface QuickAccessoryBarProps {
   onToggleCollapse: () => void;
   onInsertText: (text: string, cursorOffsetDelta?: number) => void;
   onApplyContextualValue?: (suggestion: AutocompleteSuggestion, replaceLength: number) => void;
-  contextualValues?: ContextualValuesState | null;
   onTab: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -55,7 +55,6 @@ export const QuickAccessoryBar: React.FC<QuickAccessoryBarProps> = ({
   onToggleCollapse,
   onInsertText,
   onApplyContextualValue,
-  contextualValues,
   onTab,
   onUndo,
   onRedo,
@@ -71,6 +70,7 @@ export const QuickAccessoryBar: React.FC<QuickAccessoryBarProps> = ({
   isInstalled,
   onInstallPwa,
 }) => {
+  const contextualValues = useContextualValues();
   const isAr = language === 'ar';
   const [showRawSymbols, setShowRawSymbols] = useState(false);
 

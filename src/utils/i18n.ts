@@ -141,6 +141,18 @@ const TRANSLATIONS = {
     aiGenerate: 'Generate Snippet',
     aiInsertCursor: 'Insert at Cursor',
     aiReplaceSelection: 'Apply Fix',
+    // Google Auth & Cloud Sync
+    signInGoogle: 'Sign in with Google',
+    signingIn: 'Signing in...',
+    signOut: 'Sign out',
+    cloudSynced: 'Cloud synced',
+    cloudSyncing: 'Syncing to cloud...',
+    cloudSyncNow: 'Sync cloud now',
+    cloudError: 'Cloud sync paused (saved locally)',
+    cloudSignedInToast: 'Signed in — cloud progress synced',
+    cloudSignedOutToast: 'Signed out — continuing in local offline mode',
+    cloudAccountTitle: 'Google Cloud Sync',
+    cloudAccountDesc: 'Projects, code, and learning progress sync automatically across sessions and devices.',
   },
   ar: {
     // Common
@@ -269,6 +281,18 @@ const TRANSLATIONS = {
     aiGenerate: 'توليد كود عند المؤشر',
     aiInsertCursor: 'إدراج عند المؤشر',
     aiReplaceSelection: 'تطبيق التعديل',
+    // Google Auth & Cloud Sync
+    signInGoogle: 'تسجيل الدخول بـ Google',
+    signingIn: 'جاري الدخول...',
+    signOut: 'تسجيل الخروج',
+    cloudSynced: 'تمت المزامنة السحابية',
+    cloudSyncing: 'جاري المزامنة السحابية...',
+    cloudSyncNow: 'مزامنة الآن',
+    cloudError: 'توقفت المزامنة مؤقتاً (محفوظ محلياً)',
+    cloudSignedInToast: 'تم تسجيل الدخول ومزامنة تقدمك',
+    cloudSignedOutToast: 'تم تسجيل الخروج — العمل متواصل محلياً بدون إنترنت',
+    cloudAccountTitle: 'المزامنة السحابية لحساب Google',
+    cloudAccountDesc: 'تُحفظ مشاريعك وأكوادك وتقدّم الدروس تلقائياً وتُستعاد عند عودتك من أي جهاز.',
   },
 } as const;
 

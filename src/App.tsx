@@ -4,7 +4,8 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Header } from './components/Header';
+import type { User } from 'firebase/auth';
+import { Header, CloudAccountUser, CloudSyncStatus } from './components/Header';
 import { ExplorerSidebar } from './components/ExplorerSidebar';
 import { FileTabs } from './components/FileTabs';
 import { CodeEditor, CodeEditorHandle } from './components/CodeEditor';
@@ -21,10 +22,7 @@ import { ProjectSearchModal } from './components/ProjectSearchModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ConfirmDialogModal } from './components/ConfirmDialogModal';
 import { AiAssistantModal } from './components/AiAssistantModal';
-import type {
-  AutocompleteSuggestion,
-  ContextualValuesState,
-} from './utils/autocompleteEngine';
+import type { AutocompleteSuggestion } from './utils/autocompleteEngine';
 import {
   Project,
   ProjectFile,
@@ -93,6 +91,26 @@ import { runExerciseChecksInIframe } from './utils/learningChecker';
 import { LEARNING_EXERCISES } from './data/learningExercises';
 import { isRtlLanguage, t } from './utils/i18n';
 import { AiTaskMode } from './utils/aiAssistant';
+import {
+  overlayLiveFiles,
+  collectDirtyFilesForSave,
+  reconcileSavedDirtyMarkers,
+} from './utils/editorPerformance';
+import {
+  signInWithGoogle,
+  signOutUser,
+  subscribeAuthState,
+} from './utils/firebase';
+import {
+  syncAndMergeWorkspaceOnLogin,
+  syncCloudActiveProjectAndSettings,
+  syncCloudFiles,
+  syncCloudLearningProgress,
+  syncCloudProjectMeta,
+  deleteCloudFile,
+  deleteCloudProject,
+  touchLocalLearningUpdatedAt,
+} from './utils/cloudSync';
 import { AlertTriangle, Check, X } from 'lucide-react';
 
 interface PendingUploadItem {
@@ -129,11 +147,18 @@ export default function App() {
   const [sidebarTab, setSidebarTab] = useState<'explorer' | 'learn'>('explorer');
   const [entryHtmlPath, setEntryHtmlPath] = useState<string>('index.html');
   const [accessoryCollapsed, setAccessoryCollapsed] = useState(false);
-  const [contextualValues, setContextualValues] = useState<ContextualValuesState | null>(null);
   const [matchCount, setMatchCount] = useState<{ current: number; total: number }>({
     current: 0,
     total: 0,
   });
+
+  // Google Sign-In & Firebase Cloud Sync state
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>('idle');
+  const [isAuthBusy, setIsAuthBusy] = useState(false);
+  const cloudUserRef = useRef<User | null>(null);
+  cloudUserRef.current = firebaseUser;
+  const cloudSyncedUidRef = useRef<string | null>(null);
 
   // Learning Mode Sandbox state (isolated from user's own projects)
   const [learnProgress, setLearnProgress] = useState<LearningProgress>(DEFAULT_LEARNING_PROGRESS);
@@ -185,9 +210,31 @@ export default function App() {
   } | null>(null);
 
   const editorRef = useRef<CodeEditorHandle>(null);
-  const saveTimeoutRef = useRef<any>(null);
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const learnSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cloudSettingsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Performance refs: pending/dirty state & latest mirrors so handlers stay stable and dirty-only
+  const filesRef = useRef<ProjectFile[]>([]);
+  filesRef.current = files;
+  const projectsRef = useRef<Project[]>([]);
+  projectsRef.current = projects;
   const activeProjectIdRef = useRef(activeProjectId);
   activeProjectIdRef.current = activeProjectId;
+  const pendingContentRef = useRef<Map<string, string>>(new Map());
+  const dirtyIdsRef = useRef<Set<string>>(new Set());
+  const autosaveDelayRef = useRef<number>(settings.autosaveDelay || 600);
+  autosaveDelayRef.current = settings.autosaveDelay || 600;
+  const learnExerciseRef = useRef(learnActiveExercise);
+  learnExerciseRef.current = learnActiveExercise;
+  const learnSandboxRef = useRef(learnSandboxCode);
+  learnSandboxRef.current = learnSandboxCode;
+  const learnProgressRef = useRef(learnProgress);
+  learnProgressRef.current = learnProgress;
+  const activeFileIdRef = useRef(activeFileId);
+  activeFileIdRef.current = activeFileId;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -293,7 +340,7 @@ export default function App() {
   const effectiveTheme = resolveEffectiveTheme(settings.theme, systemDark);
   const isDark = effectiveTheme === 'dark';
 
-  // 3. Persist settings & update root dark class + dir + lang attributes
+  // 3. Persist settings locally (+ debounced cloud settings sync) & update DOM theme/dir/lang
   useEffect(() => {
     document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
     document.documentElement.lang = language;
@@ -304,7 +351,104 @@ export default function App() {
     }
     if (!isInitialized) return;
     saveSettings(settings);
+
+    const user = cloudUserRef.current;
+    if (user && cloudSyncedUidRef.current === user.uid && (typeof navigator === 'undefined' || navigator.onLine)) {
+      if (cloudSettingsTimerRef.current) clearTimeout(cloudSettingsTimerRef.current);
+      cloudSettingsTimerRef.current = setTimeout(() => {
+        syncCloudActiveProjectAndSettings(user.uid, { settings }).catch(() => {});
+      }, 700);
+    }
   }, [settings, isDark, isInitialized, isRtl, language]);
+
+  // 4. Listen to Firebase Google Auth state & perform bidirectional cloud sync
+  useEffect(() => {
+    return subscribeAuthState((user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        cloudSyncedUidRef.current = null;
+        setCloudSyncStatus('idle');
+      }
+    });
+  }, []);
+
+  const runCloudWorkspaceSync = useCallback(
+    async (user: User, showSuccessToast = false) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setCloudSyncStatus('error');
+        return;
+      }
+      setCloudSyncStatus('syncing');
+      try {
+        const merged = await syncAndMergeWorkspaceOnLogin(user, {
+          projects: projectsRef.current,
+          activeProjectId: activeProjectIdRef.current,
+          activeFiles: filesRef.current,
+          settings: settingsRef.current,
+          learningProgress: learnProgressRef.current,
+        });
+        cloudSyncedUidRef.current = user.uid;
+        setProjects(merged.projects);
+        setActiveProjectId(merged.activeProjectId);
+        localStorage.setItem('pocketcode_active_project_id', merged.activeProjectId);
+        setFiles(merged.activeFiles);
+        setSettings(merged.settings);
+        setLearnProgress(merged.learningProgress);
+
+        const visible = merged.activeFiles.filter((f) => f.name !== '.keep');
+        const visibleIds = visible.map((f) => f.id);
+        setOpenFileIds(visibleIds);
+        if (!activeFileIdRef.current || !visibleIds.includes(activeFileIdRef.current)) {
+          const idxFile = visible.find((f) => f.name === 'index.html');
+          setActiveFileId(idxFile ? idxFile.id : visibleIds[0] || null);
+        }
+        warmImageDataUrls(merged.activeFiles);
+        setCloudSyncStatus('synced');
+        if (showSuccessToast) {
+          showToast(t(merged.settings.language || 'en', 'cloudSignedInToast'));
+        }
+      } catch (err) {
+        console.error('Cloud workspace sync failed:', err);
+        setCloudSyncStatus('error');
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    if (!isInitialized || !firebaseUser) return;
+    if (cloudSyncedUidRef.current === firebaseUser.uid) return;
+    runCloudWorkspaceSync(firebaseUser, false);
+  }, [isInitialized, firebaseUser, runCloudWorkspaceSync]);
+
+  const handleSignInGoogle = useCallback(async () => {
+    setIsAuthBusy(true);
+    try {
+      const signedInUser = await signInWithGoogle();
+      if (isInitialized) {
+        await runCloudWorkspaceSync(signedInUser, true);
+      }
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        console.error('Google sign-in failed:', err);
+        showToast(t(language, 'cloudError'));
+      }
+    } finally {
+      setIsAuthBusy(false);
+    }
+  }, [isInitialized, runCloudWorkspaceSync, showToast, language]);
+
+  const handleSignOutGoogle = useCallback(async () => {
+    try {
+      await signOutUser();
+      cloudSyncedUidRef.current = null;
+      setCloudSyncStatus('idle');
+      showToast(t(language, 'cloudSignedOutToast'));
+    } catch (err) {
+      console.error('Sign out failed:', err);
+    }
+  }, [language, showToast]);
 
   // Execute pending cursor jump after active file switches
   useEffect(() => {
@@ -383,118 +527,192 @@ export default function App() {
     return displayedFiles.find((f) => f.id === displayedActiveFileId) || null;
   }, [displayedFiles, displayedActiveFileId]);
 
-  // Auto-save files with configurable debounce (+ optional sync to linked disk folder)
-  const triggerDebouncedSave = useCallback(
-    (newFiles: ProjectFile[], changedFileId?: string) => {
-      setIsSaving(true);
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+  const activeProjectRef = useRef(activeProject);
+  activeProjectRef.current = activeProject;
+  const isLearningRef = useRef(isLearningSandboxActive);
+  isLearningRef.current = isLearningSandboxActive;
+  const learnSandboxFilesRef = useRef(learnSandboxFiles);
+  learnSandboxFilesRef.current = learnSandboxFiles;
 
-      saveTimeoutRef.current = setTimeout(async () => {
-        try {
-          await saveFiles(newFiles);
-          if (linkedDirHandleRef.current && changedFileId) {
-            const changed = newFiles.find((f) => f.id === changedFileId);
-            if (changed) {
-              writeFileToDirectory(linkedDirHandleRef.current, changed).catch(() => {});
-            }
-          }
-          setUnsavedFileIds(new Set());
-          setIsSaving(false);
-        } catch (err) {
-          console.error('Auto-save error:', err);
-          setIsSaving(false);
+  // Returns latest files with any unflushed/pending text edits overlaid
+  const getLiveFiles = useCallback((): ProjectFile[] => {
+    const base = isLearningRef.current ? learnSandboxFilesRef.current : filesRef.current;
+    return overlayLiveFiles(base, pendingContentRef.current);
+  }, []);
+
+  // Dirty-only persistence: saves ONLY changed files in IndexedDB, disk handle, and Firestore
+  const persistDirty = useCallback(async () => {
+    if (dirtyIdsRef.current.size === 0) {
+      setUnsavedFileIds((prev) => (prev.size === 0 ? prev : new Set()));
+      setIsSaving(false);
+      return;
+    }
+
+    const { dirtyFiles, snapshotById } = collectDirtyFilesForSave(
+      filesRef.current,
+      dirtyIdsRef.current,
+      pendingContentRef.current
+    );
+
+    if (dirtyFiles.length === 0) {
+      dirtyIdsRef.current.clear();
+      pendingContentRef.current.clear();
+      setUnsavedFileIds((prev) => (prev.size === 0 ? prev : new Set()));
+      setIsSaving(false);
+      return;
+    }
+
+    try {
+      await saveFiles(dirtyFiles);
+      if (linkedDirHandleRef.current) {
+        for (const df of dirtyFiles) {
+          writeFileToDirectory(linkedDirHandleRef.current, df).catch(() => {});
         }
-      }, settings.autosaveDelay || 500);
-    },
-    [settings.autosaveDelay]
-  );
+      }
+
+      reconcileSavedDirtyMarkers(
+        dirtyIdsRef.current,
+        pendingContentRef.current,
+        snapshotById,
+        dirtyFiles.map((f) => f.id)
+      );
+
+      setUnsavedFileIds(dirtyIdsRef.current.size > 0 ? new Set(dirtyIdsRef.current) : new Set());
+      setIsSaving(false);
+
+      const user = cloudUserRef.current;
+      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+        setCloudSyncStatus('syncing');
+        syncCloudFiles(user.uid, activeProjectRef.current, dirtyFiles)
+          .then(() => setCloudSyncStatus('synced'))
+          .catch(() => setCloudSyncStatus('error'));
+      }
+    } catch (err) {
+      console.error('Auto-save error:', err);
+      setIsSaving(false);
+    }
+  }, []);
+
+  const scheduleDebouncedSave = useCallback(() => {
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    saveTimeoutRef.current = setTimeout(() => {
+      saveTimeoutRef.current = null;
+      persistDirty();
+    }, autosaveDelayRef.current || 600);
+  }, [persistDirty]);
+
+  // Flushes editor debounce buffer into React state and writes dirty files to storage immediately
+  const flushAndPersistNow = useCallback(async () => {
+    editorRef.current?.flush();
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+    }
+    await persistDirty();
+  }, [persistDirty]);
+
+  // Flush and persist when tab goes hidden or unloads (tablets / mobile browser backgrounding)
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushAndPersistNow();
+      }
+    };
+    const handlePageHide = () => {
+      flushAndPersistNow();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [flushAndPersistNow]);
 
   // Persist Learning Mode sandbox edits
   const persistLearnSandboxCode = useCallback(
     (exId: string, nextCode: { html: string; css: string; js: string }) => {
       setIsSaving(true);
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+      if (learnSaveTimeoutRef.current) clearTimeout(learnSaveTimeoutRef.current);
 
-      saveTimeoutRef.current = setTimeout(async () => {
-        setLearnProgress((prev) => {
-          const updated: LearningProgress = {
-            ...prev,
-            currentExerciseId: exId,
-            sandboxCodeByExercise: {
-              ...prev.sandboxCodeByExercise,
-              [exId]: nextCode,
-            },
-          };
-          saveLearningProgress(updated).catch(() => {});
-          if (workspaceRootHandleRef.current) {
-            saveBackupJsonToDirectory(
-              workspaceRootHandleRef.current,
-              '.pocketcode-progress.json',
-              updated
-            );
-          }
-          return updated;
-        });
+      learnSaveTimeoutRef.current = setTimeout(() => {
+        learnSaveTimeoutRef.current = null;
+        const now = Date.now();
+        touchLocalLearningUpdatedAt(now);
+        const updated: LearningProgress = {
+          ...learnProgressRef.current,
+          currentExerciseId: exId,
+          sandboxCodeByExercise: {
+            ...learnProgressRef.current.sandboxCodeByExercise,
+            [exId]: nextCode,
+          },
+        };
+        setLearnProgress(updated);
+        saveLearningProgress(updated).catch(() => {});
+        if (workspaceRootHandleRef.current) {
+          saveBackupJsonToDirectory(
+            workspaceRootHandleRef.current,
+            '.pocketcode-progress.json',
+            updated
+          );
+        }
+        const user = cloudUserRef.current;
+        if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+          setCloudSyncStatus('syncing');
+          syncCloudLearningProgress(user.uid, updated, now)
+            .then(() => setCloudSyncStatus('synced'))
+            .catch(() => setCloudSyncStatus('error'));
+        }
         setIsSaving(false);
-      }, settings.autosaveDelay || 400);
+      }, autosaveDelayRef.current || 600);
     },
-    [settings.autosaveDelay]
+    []
   );
 
-  // Content change handler (routes to Learning sandbox OR active user project)
+  // Stable content change handler: NO side effects inside state updaters, zero per-keystroke allocations
   const handleContentChange = useCallback(
-    (newContent: string) => {
-      if (!activeFile) return;
-
-      if (isLearningSandboxActive && learnActiveExercise && learnSandboxCode) {
+    (fileId: string, newContent: string) => {
+      if (isLearningRef.current && learnExerciseRef.current) {
         const key =
-          activeFile.id === 'learn-html'
-            ? 'html'
-            : activeFile.id === 'learn-css'
-            ? 'css'
-            : 'js';
-        const nextCode = { ...learnSandboxCode, [key]: newContent };
+          fileId === 'learn-html' ? 'html' : fileId === 'learn-css' ? 'css' : 'js';
+        const base = learnSandboxRef.current || { html: '', css: '', js: '' };
+        const nextCode = { ...base, [key]: newContent };
         setLearnSandboxCode(nextCode);
         setLearnJustCompleted(false);
-        persistLearnSandboxCode(learnActiveExercise.id, nextCode);
+        persistLearnSandboxCode(learnExerciseRef.current.id, nextCode);
         return;
       }
 
-      setUnsavedFileIds((prev) => new Set(prev).add(activeFile.id));
-      setFiles((prev) => {
-        const updated = prev.map((f) =>
-          f.id === activeFile.id
-            ? { ...f, content: newContent, size: new Blob([newContent]).size, updatedAt: Date.now() }
+      pendingContentRef.current.set(fileId, newContent);
+      dirtyIdsRef.current.add(fileId);
+
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === fileId
+            ? { ...f, content: newContent, size: newContent.length, updatedAt: Date.now() }
             : f
-        );
-        triggerDebouncedSave(updated, activeFile.id);
-        return updated;
-      });
+        )
+      );
+      setUnsavedFileIds((prev) => (prev.has(fileId) ? prev : new Set(prev).add(fileId)));
+      setIsSaving(true);
+      scheduleDebouncedSave();
     },
-    [
-      activeFile,
-      isLearningSandboxActive,
-      learnActiveExercise,
-      learnSandboxCode,
-      persistLearnSandboxCode,
-      triggerDebouncedSave,
-    ]
+    [persistLearnSandboxCode, scheduleDebouncedSave]
   );
 
-  // Format active document using lazy-loaded Prettier
+  // Format active document using lazy-loaded Prettier (minimal undoable diff via applyFormatted)
   const formatActiveDocument = useCallback(async () => {
     if (!activeFile || activeFile.kind !== 'text') return;
     try {
       const { formatCodeWithPrettier } = await import('./utils/formatter');
-      const currentText = activeFile.content || '';
+      const currentText = editorRef.current?.getContent() ?? activeFile.content ?? '';
       const formatted = await formatCodeWithPrettier(
         currentText,
         activeFile.language || 'html',
         settings.tabSize || 2
       );
       if (formatted !== currentText) {
-        editorRef.current?.replaceDocumentContent(formatted);
-        handleContentChange(formatted);
+        editorRef.current?.applyFormatted(formatted);
         showToast(language === 'ar' ? 'تم تنسيق الكود (Prettier)' : 'Formatted with Prettier');
       } else {
         showToast(language === 'ar' ? 'الكود منسق بالفعل' : 'Already formatted');
@@ -503,48 +721,54 @@ export default function App() {
       console.error('Format error:', err);
       showToast(language === 'ar' ? 'تعذر التنسيق: راجع الأخطاء' : 'Format failed: check syntax errors');
     }
-  }, [activeFile, settings.tabSize, handleContentChange, showToast, language]);
+  }, [activeFile, settings.tabSize, showToast, language]);
 
   // Manual save trigger (with optional Format on Save)
   const handleManualSave = useCallback(async () => {
-    if (isLearningSandboxActive && learnActiveExercise && learnSandboxCode) {
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    editorRef.current?.flush();
+    if (isLearningRef.current && learnExerciseRef.current && learnSandboxRef.current) {
+      if (learnSaveTimeoutRef.current) {
+        clearTimeout(learnSaveTimeoutRef.current);
+        learnSaveTimeoutRef.current = null;
+      }
       setIsSaving(true);
+      const now = Date.now();
+      touchLocalLearningUpdatedAt(now);
       const updatedProgress: LearningProgress = {
-        ...learnProgress,
-        currentExerciseId: learnActiveExercise.id,
+        ...learnProgressRef.current,
+        currentExerciseId: learnExerciseRef.current.id,
         sandboxCodeByExercise: {
-          ...learnProgress.sandboxCodeByExercise,
-          [learnActiveExercise.id]: learnSandboxCode,
+          ...learnProgressRef.current.sandboxCodeByExercise,
+          [learnExerciseRef.current.id]: learnSandboxRef.current,
         },
       };
       setLearnProgress(updatedProgress);
       await saveLearningProgress(updatedProgress);
+      const user = cloudUserRef.current;
+      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+        syncCloudLearningProgress(user.uid, updatedProgress, now).catch(() => {});
+      }
       setIsSaving(false);
       showToast(t(language, 'saved'));
       return;
     }
 
-    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    let nextFiles = files;
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+    }
 
     if (settings.formatOnSave && activeFile && activeFile.kind === 'text') {
       try {
         const { formatCodeWithPrettier } = await import('./utils/formatter');
-        const currentText = activeFile.content || '';
+        const currentText = editorRef.current?.getContent() ?? activeFile.content ?? '';
         const formatted = await formatCodeWithPrettier(
           currentText,
           activeFile.language || 'html',
           settings.tabSize || 2
         );
         if (formatted !== currentText) {
-          editorRef.current?.replaceDocumentContent(formatted);
-          nextFiles = files.map((f) =>
-            f.id === activeFile.id
-              ? { ...f, content: formatted, size: new Blob([formatted]).size, updatedAt: Date.now() }
-              : f
-          );
-          setFiles(nextFiles);
+          editorRef.current?.applyFormatted(formatted);
         }
       } catch {
         // Keep saving unformatted if syntax prevents Prettier parse
@@ -552,25 +776,13 @@ export default function App() {
     }
 
     setIsSaving(true);
-    await saveFiles(nextFiles);
-    if (linkedDirHandleRef.current && activeFile) {
-      const target = nextFiles.find((f) => f.id === activeFile.id);
-      if (target) {
-        writeFileToDirectory(linkedDirHandleRef.current, target).catch(() => {});
-      }
-    }
-    setUnsavedFileIds(new Set());
-    setIsSaving(false);
+    await persistDirty();
     showToast(t(language, 'saved'));
   }, [
-    isLearningSandboxActive,
-    learnActiveExercise,
-    learnSandboxCode,
-    learnProgress,
-    files,
     activeFile,
     settings.formatOnSave,
     settings.tabSize,
+    persistDirty,
     showToast,
     language,
   ]);
@@ -597,6 +809,7 @@ export default function App() {
       }
       if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
+        flushAndPersistNow();
         setIsProjectSearchOpen(true);
         return;
       }
@@ -619,7 +832,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleManualSave, formatActiveDocument]);
+  }, [handleManualSave, formatActiveDocument, flushAndPersistNow]);
 
   // --- Learning Mode Handlers ---
   const handleLearnSelectExercise = useCallback(
@@ -651,17 +864,24 @@ export default function App() {
         setShowLivePreview(true);
       }
 
+      const now = Date.now();
+      touchLocalLearningUpdatedAt(now);
       const nextProg: LearningProgress = {
         ...learnProgress,
         currentExerciseId: exercise.id,
       };
       setLearnProgress(nextProg);
       saveLearningProgress(nextProg).catch(() => {});
+      const user = cloudUserRef.current;
+      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+        syncCloudLearningProgress(user.uid, nextProg, now).catch(() => {});
+      }
     },
     [learnProgress]
   );
 
   const handleLearnExitExercise = useCallback(() => {
+    editorRef.current?.flush();
     setLearnActiveExercise(null);
     setLearnSandboxCode(null);
     setLearnCheckResults(null);
@@ -677,24 +897,46 @@ export default function App() {
       js: learnActiveExercise.starter.js,
     };
     setLearnSandboxCode(starter);
+    if (displayedActiveFileId) {
+      const targetText =
+        displayedActiveFileId === 'learn-html'
+          ? starter.html
+          : displayedActiveFileId === 'learn-css'
+          ? starter.css
+          : starter.js;
+      editorRef.current?.replaceDocument(targetText);
+    }
     setLearnCheckResults(null);
     setLearnJustCompleted(false);
     const nextMap = { ...learnProgress.sandboxCodeByExercise };
     delete nextMap[learnActiveExercise.id];
+    const now = Date.now();
+    touchLocalLearningUpdatedAt(now);
     const nextProg: LearningProgress = {
       ...learnProgress,
       sandboxCodeByExercise: nextMap,
     };
     setLearnProgress(nextProg);
     await saveLearningProgress(nextProg);
+    const user = cloudUserRef.current;
+    if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+      syncCloudLearningProgress(user.uid, nextProg, now).catch(() => {});
+    }
     showToast(language === 'ar' ? 'تمت إعادة التمرين للوضع الابتدائي' : 'Exercise reset to starter');
-  }, [learnActiveExercise, learnProgress, showToast, language]);
+  }, [learnActiveExercise, learnProgress, displayedActiveFileId, showToast, language]);
 
   const handleLearnCheckSolution = useCallback(async () => {
     if (!learnActiveExercise || !learnSandboxCode) return;
+    editorRef.current?.flush();
+    const liveFiles = getLiveFiles();
+    const latestCode = {
+      html: liveFiles.find((f) => f.id === 'learn-html')?.content ?? learnSandboxCode.html,
+      css: liveFiles.find((f) => f.id === 'learn-css')?.content ?? learnSandboxCode.css,
+      js: liveFiles.find((f) => f.id === 'learn-js')?.content ?? learnSandboxCode.js,
+    };
     setLearnIsChecking(true);
     try {
-      const outcome = await runExerciseChecksInIframe(learnSandboxCode, learnActiveExercise);
+      const outcome = await runExerciseChecksInIframe(latestCode, learnActiveExercise);
       setLearnCheckResults(outcome.results);
 
       if (outcome.passed) {
@@ -704,6 +946,8 @@ export default function App() {
           ? learnProgress.completedIds
           : [...learnProgress.completedIds, learnActiveExercise.id];
         const nextStars = alreadyCompleted ? learnProgress.stars : learnProgress.stars + 1;
+        const now = Date.now();
+        touchLocalLearningUpdatedAt(now);
 
         const nextProg: LearningProgress = {
           ...learnProgress,
@@ -711,7 +955,7 @@ export default function App() {
           completedIds: nextCompleted,
           sandboxCodeByExercise: {
             ...learnProgress.sandboxCodeByExercise,
-            [learnActiveExercise.id]: learnSandboxCode,
+            [learnActiveExercise.id]: latestCode,
           },
         };
         setLearnProgress(nextProg);
@@ -723,6 +967,10 @@ export default function App() {
             nextProg
           );
         }
+        const user = cloudUserRef.current;
+        if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+          syncCloudLearningProgress(user.uid, nextProg, now).catch(() => {});
+        }
         showToast(language === 'ar' ? 'أحسنت! +1 نجمة ⭐' : 'Exercise Passed! +1 Star ⭐');
       } else {
         setLearnJustCompleted(false);
@@ -730,7 +978,7 @@ export default function App() {
     } finally {
       setLearnIsChecking(false);
     }
-  }, [learnActiveExercise, learnSandboxCode, learnProgress, showToast, language]);
+  }, [learnActiveExercise, learnSandboxCode, learnProgress, getLiveFiles, showToast, language]);
 
   const handleLearnNextExercise = useCallback(() => {
     if (!learnActiveExercise) return;
@@ -742,6 +990,7 @@ export default function App() {
 
   // --- Project Management ---
   const handleSelectProject = async (projectId: string) => {
+    await flushAndPersistNow();
     setLearnActiveExercise(null);
     setLearnSandboxCode(null);
     if (projectId === activeProjectId) return;
@@ -767,6 +1016,10 @@ export default function App() {
       }
 
       warmImageDataUrls(projFiles);
+      const user = cloudUserRef.current;
+      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+        syncCloudActiveProjectAndSettings(user.uid, { activeProjectId: projectId }).catch(() => {});
+      }
     } catch (err) {
       console.error('Error switching project:', err);
     }
@@ -803,6 +1056,7 @@ export default function App() {
     name: string,
     options?: { createDeviceFolder?: boolean }
   ) => {
+    await flushAndPersistNow();
     setLearnActiveExercise(null);
     setLearnSandboxCode(null);
     try {
@@ -839,6 +1093,12 @@ export default function App() {
       linkedDirHandleRef.current = null;
       setLinkedFolderName(null);
 
+      const user = cloudUserRef.current;
+      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+        syncCloudFiles(user.uid, res.project, res.files).catch(() => {});
+        syncCloudActiveProjectAndSettings(user.uid, { activeProjectId: res.project.id }).catch(() => {});
+      }
+
       if (options?.createDeviceFolder && rootHandle) {
         try {
           const createdFolder = await createNamedProjectFolderAndSync(
@@ -871,15 +1131,28 @@ export default function App() {
   const handleRenameProject = async (projectId: string, newName: string) => {
     try {
       await renameProject(projectId, newName);
+      const now = Date.now();
+      let updatedProj: Project | undefined;
       setProjects((prev) =>
-        prev.map((p) => (p.id === projectId ? { ...p, name: newName.trim(), updatedAt: Date.now() } : p))
+        prev.map((p) => {
+          if (p.id === projectId) {
+            updatedProj = { ...p, name: newName.trim(), updatedAt: now };
+            return updatedProj;
+          }
+          return p;
+        })
       );
+      const user = cloudUserRef.current;
+      if (user && updatedProj && (typeof navigator === 'undefined' || navigator.onLine)) {
+        syncCloudProjectMeta(user.uid, updatedProj).catch(() => {});
+      }
     } catch (err) {
       console.error('Error renaming project:', err);
     }
   };
 
   const handleDuplicateProject = async (projectId: string) => {
+    await flushAndPersistNow();
     setLearnActiveExercise(null);
     setLearnSandboxCode(null);
     try {
@@ -893,6 +1166,11 @@ export default function App() {
       setActiveFileId(fileIds[0] || null);
       linkedDirHandleRef.current = null;
       setLinkedFolderName(null);
+      const user = cloudUserRef.current;
+      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+        syncCloudFiles(user.uid, res.project, res.files).catch(() => {});
+        syncCloudActiveProjectAndSettings(user.uid, { activeProjectId: res.project.id }).catch(() => {});
+      }
     } catch (err) {
       console.error('Error duplicating project:', err);
     }
@@ -903,6 +1181,10 @@ export default function App() {
     try {
       await deleteProject(projectId);
       await clearFolderHandle(projectId);
+      const user = cloudUserRef.current;
+      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+        deleteCloudProject(user.uid, projectId).catch(() => {});
+      }
       const remaining = projects.filter((p) => p.id !== projectId);
       setProjects(remaining);
       const nextProj = remaining[0];
@@ -913,9 +1195,11 @@ export default function App() {
   };
 
   const handleExportProjectZip = async () => {
+    await flushAndPersistNow();
     try {
       const { exportProjectToZip } = await import('./utils/zipEngine');
-      const zipBlob = await exportProjectToZip(displayedFiles);
+      const liveFiles = getLiveFiles();
+      const zipBlob = await exportProjectToZip(liveFiles);
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
       a.href = url;
@@ -930,6 +1214,7 @@ export default function App() {
   };
 
   const handleImportZipAsProject = async (zipFile: File) => {
+    await flushAndPersistNow();
     const { importProjectFromZip } = await import('./utils/zipEngine');
     const tempProjectId = `proj-${Date.now()}`;
     const importedFiles = await importProjectFromZip(zipFile, tempProjectId);
@@ -951,22 +1236,36 @@ export default function App() {
     linkedDirHandleRef.current = null;
     setLinkedFolderName(null);
     warmImageDataUrls(res.files);
+    const user = cloudUserRef.current;
+    if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+      syncCloudFiles(user.uid, res.project, res.files).catch(() => {});
+    }
   };
 
   const handleResetProject = async () => {
     if (!activeProjectId) return;
     setLearnActiveExercise(null);
     setLearnSandboxCode(null);
+    pendingContentRef.current.clear();
+    dirtyIdsRef.current.clear();
     try {
       const starterFiles = await resetProjectFiles(activeProjectId);
       setFiles(starterFiles);
       const fileIds = starterFiles.map((f) => f.id);
       setOpenFileIds(fileIds);
-      setActiveFileId(fileIds[0] || null);
+      const nextActive = fileIds[0] || null;
+      setActiveFileId(nextActive);
+      if (nextActive && starterFiles[0]?.content !== undefined) {
+        editorRef.current?.replaceDocument(starterFiles[0].content);
+      }
       setUnsavedFileIds(new Set());
       setEntryHtmlPath('index.html');
       if (linkedDirHandleRef.current) {
         syncAllFilesToDirectory(linkedDirHandleRef.current, starterFiles).catch(() => {});
+      }
+      const user = cloudUserRef.current;
+      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+        syncCloudFiles(user.uid, activeProjectRef.current, starterFiles).catch(() => {});
       }
       showToast(language === 'ar' ? 'تمت استعادة ملفات البداية' : 'Starter files restored');
     } catch (err) {
@@ -976,6 +1275,7 @@ export default function App() {
 
   // --- 2-Way Local Folder Sync Actions ---
   const handleOpenLocalFolder = async () => {
+    await flushAndPersistNow();
     try {
       const tempId = `proj-${Date.now()}`;
       const picked = await pickDirectoryAndImport(tempId);
@@ -1017,18 +1317,23 @@ export default function App() {
     if (!linkedDirHandleRef.current || !activeProjectId) return;
     try {
       const diskFiles = await pullFilesFromDirectory(linkedDirHandleRef.current, activeProjectId);
-      // Clear current IDB files for this project and save diskFiles cleanly
       const oldIds = files.map((f) => f.id);
       for (const id of oldIds) {
         await deleteFile(id);
       }
+      pendingContentRef.current.clear();
+      dirtyIdsRef.current.clear();
       await saveFiles(diskFiles);
       setFiles(diskFiles);
       const visible = diskFiles.filter((f) => f.name !== '.keep');
       const nextIds = visible.map((f) => f.id);
       setOpenFileIds(nextIds);
       const indexHtml = visible.find((f) => f.name.toLowerCase() === 'index.html');
-      setActiveFileId(indexHtml ? indexHtml.id : nextIds[0] || null);
+      const targetActive = indexHtml || visible[0];
+      setActiveFileId(targetActive ? targetActive.id : null);
+      if (targetActive && targetActive.id === activeFileId && typeof targetActive.content === 'string') {
+        editorRef.current?.replaceDocument(targetActive.content);
+      }
       warmImageDataUrls(diskFiles);
       showToast(language === 'ar' ? 'تمت المزامنة من القرص' : 'Synced from disk folder');
     } catch (err) {
@@ -1039,8 +1344,9 @@ export default function App() {
 
   const handlePushToLocalFolder = async () => {
     if (!linkedDirHandleRef.current) return;
+    await flushAndPersistNow();
     try {
-      const count = await syncAllFilesToDirectory(linkedDirHandleRef.current, files);
+      const count = await syncAllFilesToDirectory(linkedDirHandleRef.current, getLiveFiles());
       showToast(
         language === 'ar'
           ? `تمت كتابة ${count} ملفاً إلى القرص`
@@ -1063,16 +1369,17 @@ export default function App() {
 
   // --- Live Chrome Preview & Share HTML ---
   const handleOpenLiveChrome = useCallback(async () => {
+    await flushAndPersistNow();
+    const liveFiles = getLiveFiles();
     const targetProjectId = isLearningSandboxActive && learnActiveExercise
       ? `sandbox-${learnActiveExercise.id}`
       : activeProjectId;
     if (isLearningSandboxActive) {
-      // Save sandbox virtual files temporarily under sandbox projectId so SW serves them cleanly too!
-      await saveFiles(displayedFiles).catch(() => {});
+      await saveFiles(liveFiles).catch(() => {});
     }
     const res = await openLiveProjectInBrowser({
       projectId: targetProjectId,
-      files: displayedFiles,
+      files: liveFiles,
       entryHtmlPath,
     });
     if (res.mode === 'live-sw') {
@@ -1082,18 +1389,20 @@ export default function App() {
           : 'Opened live URL! Refresh Chrome after edits'
       );
     }
-  }, [isLearningSandboxActive, learnActiveExercise, activeProjectId, displayedFiles, entryHtmlPath, showToast, language]);
+  }, [flushAndPersistNow, getLiveFiles, isLearningSandboxActive, learnActiveExercise, activeProjectId, entryHtmlPath, showToast, language]);
 
   const handleShareStandaloneHtml = useCallback(async () => {
+    await flushAndPersistNow();
+    const liveFiles = getLiveFiles();
     const result = await shareOrDownloadStandaloneHtml({
-      files: displayedFiles,
+      files: liveFiles,
       entryHtmlPath,
       projectName: isLearningSandboxActive && learnActiveExercise ? learnActiveExercise.title : activeProject.name,
     });
     if (result === 'downloaded') {
       showToast(language === 'ar' ? 'تم تنزيل ملف HTML' : 'Downloaded standalone HTML');
     }
-  }, [displayedFiles, entryHtmlPath, isLearningSandboxActive, learnActiveExercise, activeProject.name, showToast, language]);
+  }, [flushAndPersistNow, getLiveFiles, entryHtmlPath, isLearningSandboxActive, learnActiveExercise, activeProject.name, showToast, language]);
 
   // --- File & Folder Operations ---
   const handleCreateFile = async (
@@ -1133,6 +1442,11 @@ export default function App() {
     setFiles(nextFiles);
     await saveFile(newFile);
 
+    const user = cloudUserRef.current;
+    if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+      syncCloudFiles(user.uid, activeProjectRef.current, [newFile]).catch(() => {});
+    }
+
     if (linkedDirHandleRef.current) {
       if (baseName === '.keep') {
         createSubfolderOnDisk(linkedDirHandleRef.current, getParentPath(cleanPath)).catch(() => {});
@@ -1153,6 +1467,7 @@ export default function App() {
     const oldFile = files.find((f) => f.id === fileId);
     const cleanPath = normalizePath(newPath);
     const baseName = getBaseName(cleanPath);
+    let renamedFile: ProjectFile | undefined;
 
     setFiles((prev) =>
       prev.map((f) => {
@@ -1164,6 +1479,7 @@ export default function App() {
             language: detectLanguageFromName(baseName),
             updatedAt: Date.now(),
           };
+          renamedFile = updated;
           saveFile(updated);
           if (linkedDirHandleRef.current) {
             if (oldFile) {
@@ -1176,13 +1492,24 @@ export default function App() {
         return f;
       })
     );
+    const user = cloudUserRef.current;
+    if (user && renamedFile && (typeof navigator === 'undefined' || navigator.onLine)) {
+      syncCloudFiles(user.uid, activeProjectRef.current, [renamedFile]).catch(() => {});
+    }
   };
 
   const handleDeleteFile = async (fileId: string) => {
     const target = files.find((f) => f.id === fileId);
+    dirtyIdsRef.current.delete(fileId);
+    pendingContentRef.current.delete(fileId);
     await deleteFile(fileId);
     setFiles((prev) => prev.filter((f) => f.id !== fileId));
     setOpenFileIds((prev) => prev.filter((id) => id !== fileId));
+
+    const user = cloudUserRef.current;
+    if (user && activeProjectId && (typeof navigator === 'undefined' || navigator.onLine)) {
+      deleteCloudFile(user.uid, activeProjectId, fileId).catch(() => {});
+    }
 
     if (linkedDirHandleRef.current && target) {
       deletePathFromDirectory(linkedDirHandleRef.current, target.path || target.name).catch(() => {});
@@ -1198,12 +1525,23 @@ export default function App() {
     if (!activeProjectId) return;
     const deletedIds = await deleteFolderPrefix(activeProjectId, folderPath);
     const deletedSet = new Set(deletedIds);
+    for (const id of deletedIds) {
+      dirtyIdsRef.current.delete(id);
+      pendingContentRef.current.delete(id);
+    }
 
     setFiles((prev) => prev.filter((f) => !deletedSet.has(f.id)));
     const nextOpen = openFileIds.filter((id) => !deletedSet.has(id));
     setOpenFileIds(nextOpen);
     if (activeFileId && deletedSet.has(activeFileId)) {
       setActiveFileId(nextOpen[0] || null);
+    }
+
+    const user = cloudUserRef.current;
+    if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+      for (const id of deletedIds) {
+        deleteCloudFile(user.uid, activeProjectId, id).catch(() => {});
+      }
     }
 
     if (linkedDirHandleRef.current) {
@@ -1219,6 +1557,11 @@ export default function App() {
 
     const updatedMap = new Map(updatedFiles.map((f) => [f.id, f]));
     setFiles((prev) => prev.map((f) => updatedMap.get(f.id) || f));
+
+    const user = cloudUserRef.current;
+    if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+      syncCloudFiles(user.uid, activeProjectRef.current, updatedFiles).catch(() => {});
+    }
 
     if (linkedDirHandleRef.current) {
       deletePathFromDirectory(linkedDirHandleRef.current, oldFolderPath).catch(() => {});
@@ -1247,6 +1590,10 @@ export default function App() {
 
     setFiles((prev) => [...prev, duplicated]);
     await saveFile(duplicated);
+    const user = cloudUserRef.current;
+    if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+      syncCloudFiles(user.uid, activeProjectRef.current, [duplicated]).catch(() => {});
+    }
     if (linkedDirHandleRef.current) {
       writeFileToDirectory(linkedDirHandleRef.current, duplicated).catch(() => {});
     }
@@ -1269,6 +1616,10 @@ export default function App() {
 
     setFiles((prev) => prev.map((f) => (f.id === fileId ? updated : f)));
     await saveFile(updated);
+    const user = cloudUserRef.current;
+    if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+      syncCloudFiles(user.uid, activeProjectRef.current, [updated]).catch(() => {});
+    }
     if (linkedDirHandleRef.current) {
       deletePathFromDirectory(linkedDirHandleRef.current, targetFile.path || targetFile.name).catch(() => {});
       writeFileToDirectory(linkedDirHandleRef.current, updated).catch(() => {});
@@ -1389,6 +1740,13 @@ export default function App() {
         return [...remaining, newFile];
       });
       await saveFile(newFile);
+      if (newFile.id === activeFileIdRef.current) {
+        editorRef.current?.replaceDocument(text);
+      }
+      const user = cloudUserRef.current;
+      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+        syncCloudFiles(user.uid, activeProjectRef.current, [newFile]).catch(() => {});
+      }
       if (linkedDirHandleRef.current) {
         writeFileToDirectory(linkedDirHandleRef.current, newFile).catch(() => {});
       }
@@ -1463,42 +1821,48 @@ export default function App() {
     }
   };
 
-  // Cross-file replace handlers
+  // Cross-file replace handlers (external mutations must use replaceDocument + dirty-only saving)
   const handleReplaceInFile = async (fileId: string, nextContent: string) => {
     if (fileId === displayedActiveFileId) {
-      editorRef.current?.replaceDocumentContent(nextContent);
-      handleContentChange(nextContent);
+      editorRef.current?.replaceDocument(nextContent);
+      handleContentChange(fileId, nextContent);
       return;
     }
     if (isLearningSandboxActive) return;
-    setFiles((prev) => {
-      const updated = prev.map((f) =>
+    pendingContentRef.current.set(fileId, nextContent);
+    dirtyIdsRef.current.add(fileId);
+    setFiles((prev) =>
+      prev.map((f) =>
         f.id === fileId
-          ? { ...f, content: nextContent, size: new Blob([nextContent]).size, updatedAt: Date.now() }
+          ? { ...f, content: nextContent, size: nextContent.length, updatedAt: Date.now() }
           : f
-      );
-      triggerDebouncedSave(updated, fileId);
-      return updated;
-    });
+      )
+    );
+    setUnsavedFileIds((prev) => (prev.has(fileId) ? prev : new Set(prev).add(fileId)));
+    setIsSaving(true);
+    scheduleDebouncedSave();
   };
 
   const handleReplaceAllAcrossProject = async (updates: Array<{ fileId: string; content: string }>) => {
     const updateMap = new Map(updates.map((u) => [u.fileId, u.content]));
     if (displayedActiveFileId && updateMap.has(displayedActiveFileId)) {
-      editorRef.current?.replaceDocumentContent(updateMap.get(displayedActiveFileId)!);
+      editorRef.current?.replaceDocument(updateMap.get(displayedActiveFileId)!);
     }
     if (isLearningSandboxActive) return;
-    setFiles((prev) => {
-      const next = prev.map((f) => {
+    for (const [id, content] of updateMap.entries()) {
+      pendingContentRef.current.set(id, content);
+      dirtyIdsRef.current.add(id);
+    }
+    setFiles((prev) =>
+      prev.map((f) => {
         const nextText = updateMap.get(f.id);
         if (nextText !== undefined) {
-          return { ...f, content: nextText, size: new Blob([nextText]).size, updatedAt: Date.now() };
+          return { ...f, content: nextText, size: nextText.length, updatedAt: Date.now() };
         }
         return f;
-      });
-      triggerDebouncedSave(next);
-      return next;
-    });
+      })
+    );
+    await flushAndPersistNow();
     showToast(`Updated ${updates.length} file(s)`);
   };
 
@@ -1587,7 +1951,10 @@ export default function App() {
         label: t(language, 'searchProject'),
         category: 'Search',
         shortcut: 'Ctrl+Shift+F',
-        action: () => setIsProjectSearchOpen(true),
+        action: () => {
+          flushAndPersistNow();
+          setIsProjectSearchOpen(true);
+        },
       },
       {
         id: 'cmd-find',
@@ -1782,7 +2149,10 @@ export default function App() {
         onOpenPreview={() => setIsPreviewOpen(true)}
         onToggleFind={() => setIsFindOpen(!isFindOpen)}
         isFindOpen={isFindOpen}
-        onOpenProjectSearch={() => setIsProjectSearchOpen(true)}
+        onOpenProjectSearch={() => {
+          flushAndPersistNow();
+          setIsProjectSearchOpen(true);
+        }}
         onOpenCommandPalette={() => setPaletteState({ isOpen: true, mode: 'command' })}
         onOpenQuickOpen={() => setPaletteState({ isOpen: true, mode: 'quick-open' })}
         onOpenSettings={() => setIsSettingsOpen(true)}
@@ -1818,6 +2188,21 @@ export default function App() {
         onOpenLiveChrome={handleOpenLiveChrome}
         aiEnabled={settings.aiEnabled}
         onOpenAiAssistant={() => setAiModalState({ isOpen: true, mode: 'explain' })}
+        cloudUser={
+          firebaseUser
+            ? {
+                uid: firebaseUser.uid,
+                displayName: firebaseUser.displayName,
+                email: firebaseUser.email,
+                photoURL: firebaseUser.photoURL,
+              }
+            : null
+        }
+        cloudSyncStatus={cloudSyncStatus}
+        isAuthBusy={isAuthBusy}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOutGoogle={handleSignOutGoogle}
+        onSyncCloudNow={() => firebaseUser && runCloudWorkspaceSync(firebaseUser, true)}
       />
 
       {/* Top Unified Controls, PWA Status & Extended Value Suggestions Bar */}
@@ -1830,7 +2215,6 @@ export default function App() {
         onApplyContextualValue={(suggestion: AutocompleteSuggestion, replaceLength: number) =>
           editorRef.current?.applyContextualValue(suggestion, replaceLength)
         }
-        contextualValues={contextualValues}
         onTab={handleTab}
         onUndo={handleUndo}
         onRedo={handleRedo}
@@ -1938,12 +2322,15 @@ export default function App() {
                 />
               ) : (
                 <CodeEditor
-                  key={activeFile.id + (learnActiveExercise ? `-${learnActiveExercise.id}` : '')}
                   ref={editorRef}
+                  cacheKey={
+                    isLearningSandboxActive && learnActiveExercise
+                      ? `sandbox-${learnActiveExercise.id}::${activeFile.id}`
+                      : `${activeProjectId}::${activeFile.id}`
+                  }
                   file={activeFile}
                   allFiles={displayedFiles}
                   onChangeContent={handleContentChange}
-                  onContextualValuesChange={setContextualValues}
                   effectiveTheme={effectiveTheme}
                   settings={settings}
                 />
@@ -2131,8 +2518,9 @@ export default function App() {
           showToast(t(language, 'aiInsertCursor'));
         }}
         onReplaceDocument={(code) => {
-          editorRef.current?.replaceDocumentContent(code);
-          handleContentChange(code);
+          if (!activeFile) return;
+          editorRef.current?.replaceDocument(code);
+          handleContentChange(activeFile.id, code);
           showToast(t(language, 'aiReplaceSelection'));
         }}
         isDark={isDark}

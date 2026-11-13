@@ -63,7 +63,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           importScripts: ['/preview-sw-handler.js'],
-          navigateFallbackDenylist: [/^\/__preview__\//],
+          navigateFallbackDenylist: [/^\/__preview__\//, /^\/__\//],
         },
         devOptions: {
           enabled: false,

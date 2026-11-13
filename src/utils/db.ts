@@ -52,7 +52,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   autoCloseBrackets: true,
   autoCloseTags: true,
   wordWrap: true,
-  autosaveDelay: 500,
+  autosaveDelay: 600,
   formatOnSave: false,
   autocompleteEnabled: true,
   autocompleteAutoShow: true,

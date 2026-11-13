@@ -246,7 +246,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
 
   return (
     <aside
-      className={`w-72 sm:w-80 md:w-96 lg:w-[430px] shrink-0 border-s flex flex-col z-10 select-none overflow-hidden ${
+      className={`fixed inset-x-0 bottom-0 top-12 z-30 w-full sm:start-auto sm:w-96 md:static md:inset-auto md:z-10 md:w-96 lg:w-[430px] shrink-0 border-s flex flex-col select-none overflow-hidden ${
         isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-100 border-slate-300'
       }`}
     >
@@ -258,14 +258,14 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
             : 'bg-white border-slate-200 text-slate-800'
         }`}
       >
-        <div className="flex items-center gap-1 min-w-0">
+        <div className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
           {htmlEntries.length > 0 ? (
             <select
               value={activeEntry}
               onChange={(e) => setActiveEntry(e.target.value)}
               aria-label="Preview entry HTML file"
               dir="ltr"
-              className={`max-w-[120px] h-7 px-1.5 rounded-md border text-[11px] font-mono outline-none truncate ${
+              className={`min-w-0 max-w-[110px] h-7 px-1.5 rounded-md border text-[11px] font-mono outline-none truncate ${
                 isDark
                   ? 'bg-slate-800 border-slate-700 text-slate-200'
                   : 'bg-slate-50 border-slate-300 text-slate-800'
@@ -289,7 +289,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
             onClick={() => setAutoReload((v) => !v)}
             title={autoReload ? 'Live auto-reload ON' : 'Live auto-reload PAUSED'}
             aria-label={autoReload ? 'Pause auto-reload' : 'Resume auto-reload'}
-            className={`w-7 h-7 rounded-md flex items-center justify-center transition ${
+            className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition ${
               autoReload
                 ? isDark
                   ? 'text-emerald-400 bg-emerald-500/15'

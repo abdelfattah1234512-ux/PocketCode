@@ -278,7 +278,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }`}
                 >
                   <option value={300}>300 ms</option>
-                  <option value={500}>500 ms</option>
+                  <option value={600}>600 ms</option>
                   <option value={1000}>1000 ms</option>
                   <option value={2000}>2000 ms</option>
                 </select>
@@ -335,8 +335,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onChange={(autocompleteAutoShow) => onUpdateSettings({ autocompleteAutoShow })}
             />
             <ToggleRow
-              label={lang === 'ar' ? 'شريط الاختصارات السفلي للمس' : 'Bottom Quick Accessory Bar'}
-              description={lang === 'ar' ? 'أزرار الرموز السريعة و Tab والتراجع للموبايل والتابلت' : 'Thumb-friendly symbols, Tab, and Undo bar'}
+              label={lang === 'ar' ? 'شريط الاختصارات والاقتراحات العلوي' : 'Top Quick Accessory & Values Bar'}
+              description={lang === 'ar' ? 'أزرار الرموز السريعة والقيم المقترحة و Tab والتراجع أعلى المحرر' : 'Quick symbols, compatible values, Tab, and Undo bar above the editor'}
               checked={settings.showAccessoryBar}
               onChange={(showAccessoryBar) => onUpdateSettings({ showAccessoryBar })}
             />
