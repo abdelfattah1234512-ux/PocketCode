@@ -1,14 +1,21 @@
 /**
  * IndexedDB storage engine for PocketCode using idb
- * Supports multiple projects, nested files, text and binary image storage.
+ * Supports multiple projects, nested files, text/binary storage,
+ * Learning Mode progress, and linked File System Access directory handles.
  */
 
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
-import { Project, ProjectFile, EditorSettings, detectLanguageFromName } from '../types/editor';
+import {
+  Project,
+  ProjectFile,
+  EditorSettings,
+  LearningProgress,
+  detectLanguageFromName,
+} from '../types/editor';
 import { normalizePath, getBaseName } from './pathUtils';
 
 const DB_NAME = 'pocketcode_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export interface PocketCodeDBSchema extends DBSchema {
   projects: {
@@ -25,16 +32,44 @@ export interface PocketCodeDBSchema extends DBSchema {
     key: string;
     value: { key: string; value: any };
   };
+  learningProgress: {
+    key: string;
+    value: { key: string; value: LearningProgress };
+  };
+  folderHandles: {
+    key: string; // projectId
+    value: { projectId: string; folderName: string; handle: any; updatedAt: number };
+  };
 }
 
 export const DEFAULT_SETTINGS: EditorSettings = {
   theme: 'dark',
+  language: 'en',
   fontSize: 14,
+  fontFamily: 'system-mono',
+  tabSize: 2,
+  lineNumbers: true,
   autoCloseBrackets: true,
   autoCloseTags: true,
   wordWrap: true,
+  autosaveDelay: 500,
+  formatOnSave: false,
+  autocompleteEnabled: true,
+  autocompleteAutoShow: true,
+  autocompleteMaxItems: 50,
+  showAccessoryBar: true,
   showShortcutsBar: false,
-  explorerWidth: 230,
+  explorerWidth: 250,
+  aiEnabled: false,
+  aiApiKey: '',
+  aiModel: 'gemini-4-hydrogen',
+};
+
+export const DEFAULT_LEARNING_PROGRESS: LearningProgress = {
+  stars: 0,
+  completedIds: [],
+  currentExerciseId: null,
+  sandboxCodeByExercise: {},
 };
 
 export const DEFAULT_STARTER_HTML = `<!DOCTYPE html>
@@ -203,6 +238,14 @@ export function getDb(): Promise<IDBPDatabase<PocketCodeDBSchema>> {
         if (!db.objectStoreNames.contains('settings')) {
           db.createObjectStore('settings', { keyPath: 'key' });
         }
+
+        if (!db.objectStoreNames.contains('learningProgress')) {
+          db.createObjectStore('learningProgress', { keyPath: 'key' });
+        }
+
+        if (!db.objectStoreNames.contains('folderHandles')) {
+          db.createObjectStore('folderHandles', { keyPath: 'projectId' });
+        }
       },
     });
   }
@@ -218,7 +261,6 @@ export async function initializeStorage(): Promise<{
   files: ProjectFile[];
   settings: EditorSettings;
 }> {
-  // Request persistent storage if supported
   if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.persist) {
     try {
       await navigator.storage.persist();
@@ -229,18 +271,15 @@ export async function initializeStorage(): Promise<{
 
   const db = await getDb();
 
-  // 1. Check if we need to migrate from localStorage
   const migratedFlag = localStorage.getItem('pocketcode_migrated_to_idb');
   const existingProjects = await db.getAll('projects');
 
   if (!migratedFlag || existingProjects.length === 0) {
-    // Perform migration with backup
     try {
       const oldFilesRaw = localStorage.getItem('pocketcode_files_v1');
       const oldActiveId = localStorage.getItem('pocketcode_active_file_v1');
       const oldSettingsRaw = localStorage.getItem('pocketcode_settings_v1');
 
-      // Keep safe backup of old localStorage data
       localStorage.setItem(
         'pocketcode_backup_before_idb_v1',
         JSON.stringify({
@@ -327,7 +366,6 @@ export async function initializeStorage(): Promise<{
       }
       await tx.done;
 
-      // Migrate settings
       let settings = DEFAULT_SETTINGS;
       if (oldSettingsRaw) {
         try {
@@ -345,7 +383,6 @@ export async function initializeStorage(): Promise<{
     }
   }
 
-  // Load all projects
   let projects = await db.getAll('projects');
   if (projects.length === 0) {
     const starterProj: Project = {
@@ -365,7 +402,10 @@ export async function initializeStorage(): Promise<{
 
   const files = await getFilesForProject(activeProjectId);
   const settingsObj = await db.get('settings', 'editor_settings');
-  const settings: EditorSettings = settingsObj?.value || DEFAULT_SETTINGS;
+  const settings: EditorSettings = {
+    ...DEFAULT_SETTINGS,
+    ...(settingsObj?.value || {}),
+  };
 
   return {
     activeProjectId,
@@ -484,8 +524,8 @@ export async function renameProject(projectId: string, newName: string): Promise
 export async function deleteProject(projectId: string): Promise<void> {
   const db = await getDb();
   await db.delete('projects', projectId);
+  await db.delete('folderHandles', projectId);
 
-  // Delete all project files
   const tx = db.transaction('files', 'readwrite');
   const index = tx.store.index('by_project');
   let cursor = await index.openCursor(projectId);
@@ -531,7 +571,211 @@ export async function deleteFiles(fileIds: string[]): Promise<void> {
   await tx.done;
 }
 
+/**
+ * Deletes every file/placeholder inside `folderPath` (e.g. "components" deletes "components/a.js" & "components/.keep").
+ */
+export async function deleteFolderPrefix(projectId: string, folderPath: string): Promise<string[]> {
+  const cleanFolder = normalizePath(folderPath);
+  if (!cleanFolder) return [];
+  const prefix = `${cleanFolder}/`;
+  const all = await getFilesForProject(projectId);
+  const matchingIds = all
+    .filter((f) => {
+      const p = normalizePath(f.path || f.name);
+      return p === cleanFolder || p.startsWith(prefix);
+    })
+    .map((f) => f.id);
+
+  if (matchingIds.length > 0) {
+    await deleteFiles(matchingIds);
+  }
+  return matchingIds;
+}
+
+/**
+ * Renames a folder prefix and updates all descendant files in IndexedDB.
+ */
+export async function renameFolderPrefix(
+  projectId: string,
+  oldFolderPath: string,
+  newFolderPath: string
+): Promise<ProjectFile[]> {
+  const oldClean = normalizePath(oldFolderPath);
+  const newClean = normalizePath(newFolderPath);
+  if (!oldClean || !newClean || oldClean === newClean) return [];
+  const oldPrefix = `${oldClean}/`;
+
+  const all = await getFilesForProject(projectId);
+  const now = Date.now();
+  const changed: ProjectFile[] = [];
+
+  for (const f of all) {
+    const p = normalizePath(f.path || f.name);
+    if (p.startsWith(oldPrefix)) {
+      const nextPath = normalizePath(`${newClean}/${p.slice(oldPrefix.length)}`);
+      changed.push({
+        ...f,
+        path: nextPath,
+        name: getBaseName(nextPath),
+        updatedAt: now,
+      });
+    }
+  }
+
+  if (changed.length > 0) {
+    await saveFiles(changed);
+  }
+  return changed;
+}
+
+export async function createProjectWithFiles(
+  name: string,
+  importedFiles: Omit<ProjectFile, 'projectId'>[]
+): Promise<{ project: Project; files: ProjectFile[] }> {
+  const db = await getDb();
+  const project: Project = {
+    id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: name.trim() || 'Imported Project',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  await db.put('projects', project);
+
+  const boundFiles: ProjectFile[] = importedFiles.map((f) => ({
+    ...f,
+    projectId: project.id,
+  }));
+
+  const tx = db.transaction('files', 'readwrite');
+  for (const f of boundFiles) {
+    await tx.store.put(f);
+  }
+  await tx.done;
+
+  return { project, files: boundFiles };
+}
+
+export async function resetProjectFiles(projectId: string): Promise<ProjectFile[]> {
+  const db = await getDb();
+
+  const delTx = db.transaction('files', 'readwrite');
+  const index = delTx.store.index('by_project');
+  let cursor = await index.openCursor(projectId);
+  while (cursor) {
+    await cursor.delete();
+    cursor = await cursor.continue();
+  }
+  await delTx.done;
+
+  const now = Date.now();
+  const starterFiles: ProjectFile[] = [
+    {
+      id: `f-${now}-1`,
+      projectId,
+      path: 'index.html',
+      name: 'index.html',
+      kind: 'text',
+      content: DEFAULT_STARTER_HTML,
+      size: DEFAULT_STARTER_HTML.length,
+      updatedAt: now,
+      language: 'html',
+    },
+    {
+      id: `f-${now}-2`,
+      projectId,
+      path: 'styles.css',
+      name: 'styles.css',
+      kind: 'text',
+      content: DEFAULT_STARTER_CSS,
+      size: DEFAULT_STARTER_CSS.length,
+      updatedAt: now,
+      language: 'css',
+    },
+    {
+      id: `f-${now}-3`,
+      projectId,
+      path: 'script.js',
+      name: 'script.js',
+      kind: 'text',
+      content: DEFAULT_STARTER_JS,
+      size: DEFAULT_STARTER_JS.length,
+      updatedAt: now,
+      language: 'js',
+    },
+  ];
+
+  const putTx = db.transaction('files', 'readwrite');
+  for (const f of starterFiles) {
+    await putTx.store.put(f);
+  }
+  await putTx.done;
+
+  return starterFiles;
+}
+
 export async function saveSettings(settings: EditorSettings): Promise<void> {
   const db = await getDb();
   await db.put('settings', { key: 'editor_settings', value: settings });
+}
+
+export async function getLearningProgress(): Promise<LearningProgress> {
+  try {
+    const db = await getDb();
+    const record = await db.get('learningProgress', 'main');
+    if (record?.value) {
+      return {
+        ...DEFAULT_LEARNING_PROGRESS,
+        ...record.value,
+        completedIds: Array.isArray(record.value.completedIds) ? record.value.completedIds : [],
+        sandboxCodeByExercise: record.value.sandboxCodeByExercise || {},
+      };
+    }
+  } catch {
+    // Fallback cleanly
+  }
+  return { ...DEFAULT_LEARNING_PROGRESS };
+}
+
+export async function saveLearningProgress(progress: LearningProgress): Promise<void> {
+  const db = await getDb();
+  await db.put('learningProgress', { key: 'main', value: progress });
+}
+
+export async function saveFolderHandle(
+  projectId: string,
+  folderName: string,
+  handle: any
+): Promise<void> {
+  const db = await getDb();
+  await db.put('folderHandles', {
+    projectId,
+    folderName,
+    handle,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function getFolderHandle(
+  projectId: string
+): Promise<{ folderName: string; handle: any } | null> {
+  try {
+    const db = await getDb();
+    const rec = await db.get('folderHandles', projectId);
+    if (rec?.handle) {
+      return { folderName: rec.folderName, handle: rec.handle };
+    }
+  } catch {
+    // Ignore IDB structured-clone edge cases
+  }
+  return null;
+}
+
+export async function clearFolderHandle(projectId: string): Promise<void> {
+  try {
+    const db = await getDb();
+    await db.delete('folderHandles', projectId);
+  } catch {
+    // Ignore
+  }
 }

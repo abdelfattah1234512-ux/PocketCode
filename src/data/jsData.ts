@@ -65,5 +65,16 @@ export const JS_ITEMS: CompletionItemData[] = [
   { label: 'localStorage.getItem', type: 'method', popularity: 87, detail: 'Retrieves item by key from local storage', snippet: 'localStorage.getItem(\'$1\')' },
   { label: 'localStorage.setItem', type: 'method', popularity: 87, detail: 'Stores key-value pair in local storage', snippet: 'localStorage.setItem(\'$1\', $2);' },
   { label: 'event.preventDefault', type: 'method', popularity: 88, detail: 'Cancels default action belonging to event', snippet: 'event.preventDefault();' },
-  { label: 'event.stopPropagation', type: 'method', popularity: 82, detail: 'Prevents further propagation of event', snippet: 'event.stopPropagation();' }
+  { label: 'event.stopPropagation', type: 'method', popularity: 82, detail: 'Prevents further propagation of event', snippet: 'event.stopPropagation();' },
+  { label: 'classList.add', type: 'method', popularity: 91, detail: 'Adds CSS class to element', snippet: "classList.add('$1')" },
+  { label: 'classList.remove', type: 'method', popularity: 89, detail: 'Removes CSS class from element', snippet: "classList.remove('$1')" },
+  { label: 'classList.toggle', type: 'method', popularity: 90, detail: 'Toggles CSS class on element', snippet: "classList.toggle('$1')" },
+  { label: 'setAttribute', type: 'method', popularity: 87, detail: 'Sets attribute value on DOM element', snippet: "setAttribute('$1', '$2')" },
+  { label: 'getAttribute', type: 'method', popularity: 86, detail: 'Gets attribute value on DOM element', snippet: "getAttribute('$1')" },
+  { label: 'textContent', type: 'property', popularity: 92, detail: 'Text content of node and descendants', snippet: 'textContent = $0' },
+  { label: 'innerHTML', type: 'property', popularity: 88, detail: 'HTML markup inside element', snippet: 'innerHTML = $0' },
+  { label: 'appendChild', type: 'method', popularity: 89, detail: 'Appends child node to element', snippet: 'appendChild($1)' },
+  { label: 'requestAnimationFrame', type: 'method', popularity: 86, detail: 'Schedules callback before next repaint', snippet: 'requestAnimationFrame((timestamp) => {\n  $0\n});' },
+  { label: 'document', type: 'keyword', popularity: 98, detail: 'Global DOM Document object', snippet: 'document.' },
+  { label: 'window', type: 'keyword', popularity: 95, detail: 'Global browser Window object', snippet: 'window.' }
 ];

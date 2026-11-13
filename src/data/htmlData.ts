@@ -1,10 +1,14 @@
 export interface CompletionItemData {
   label: string;
-  type: 'tag' | 'attribute' | 'value' | 'property' | 'keyword' | 'method' | 'snippet';
+  type: 'tag' | 'attribute' | 'value' | 'property' | 'keyword' | 'method' | 'snippet' | 'file' | 'color';
   popularity: number; // 1 - 100
   detail?: string;
   snippet?: string;
   documentation?: string;
+  example?: string;
+  colorValue?: string;
+  thumbnailUrl?: string;
+  filePath?: string;
 }
 
 export const HTML_TAGS: CompletionItemData[] = [
@@ -60,7 +64,7 @@ export const HTML_TAGS: CompletionItemData[] = [
   { label: 'svg', type: 'tag', popularity: 73, detail: 'Scalable Vector Graphics container', snippet: '<svg viewBox="0 0 24 24" width="24" height="24">\n  $0\n</svg>' },
   { label: 'path', type: 'tag', popularity: 68, detail: 'SVG path element', snippet: '<path d="$1" fill="currentColor" />' },
   { label: 'iframe', type: 'tag', popularity: 70, detail: 'Nested browsing context', snippet: '<iframe src="$1" title="$2"></iframe>' },
-  { label: 'details', type: 'tag', popularity: 69, detail: 'Disclosure disclosure widget', snippet: '<details>\n  <summary>$1</summary>\n  $0\n</details>' },
+  { label: 'details', type: 'tag', popularity: 69, detail: 'Collapsible disclosure widget', snippet: '<details>\n  <summary>$1</summary>\n  $0\n</details>' },
   { label: 'summary', type: 'tag', popularity: 68, detail: 'Disclosure header / summary', snippet: '<summary>$0</summary>' },
   { label: 'dialog', type: 'tag', popularity: 67, detail: 'Modal or popup dialog', snippet: '<dialog id="$1">\n  $0\n</dialog>' },
   { label: 'template', type: 'tag', popularity: 60, detail: 'Inert HTML template for JS', snippet: '<template id="$1">\n  $0\n</template>' },
@@ -79,8 +83,35 @@ export const HTML_TAGS: CompletionItemData[] = [
   { label: 'ins', type: 'tag', popularity: 40, detail: 'Inserted text addition', snippet: '<ins>$0</ins>' },
   { label: 'del', type: 'tag', popularity: 44, detail: 'Deleted text range', snippet: '<del>$0</del>' },
   { label: 'progress', type: 'tag', popularity: 50, detail: 'Progress completion bar', snippet: '<progress value="$1" max="100"></progress>' },
-  { label: 'meter', type: 'tag', popularity: 42, detail: 'Scalar measurement gauge', snippet: '<meter value="$1" min="0" max="100"></meter>' }
+  { label: 'meter', type: 'tag', popularity: 42, detail: 'Scalar measurement gauge', snippet: '<meter value="$1" min="0" max="100"></meter>' },
+  { label: 'dl', type: 'tag', popularity: 56, detail: 'Description list container', snippet: '<dl>\n  <dt>$1</dt>\n  <dd>$0</dd>\n</dl>' },
+  { label: 'dt', type: 'tag', popularity: 55, detail: 'Description term in <dl>', snippet: '<dt>$0</dt>' },
+  { label: 'dd', type: 'tag', popularity: 55, detail: 'Description details in <dl>', snippet: '<dd>$0</dd>' },
+  { label: 'datalist', type: 'tag', popularity: 54, detail: 'Predefined options for <input>', snippet: '<datalist id="$1">\n  <option value="$0">\n</datalist>' },
+  { label: 'dfn', type: 'tag', popularity: 43, detail: 'Defining instance of a term', snippet: '<dfn>$0</dfn>' },
+  { label: 'data', type: 'tag', popularity: 44, detail: 'Links content with machine-readable value', snippet: '<data value="$1">$0</data>' },
+  { label: 'fieldset', type: 'tag', popularity: 64, detail: 'Group related controls in a form', snippet: '<fieldset>\n  <legend>$1</legend>\n  $0\n</fieldset>' },
+  { label: 'legend', type: 'tag', popularity: 63, detail: 'Caption for <fieldset>', snippet: '<legend>$0</legend>' }
 ];
+
+export const HTML_TAG_ATTRIBUTES: Record<string, string[]> = {
+  img: ['src', 'alt', 'width', 'height', 'loading', 'decoding', 'class', 'id'],
+  a: ['href', 'target', 'rel', 'download', 'class', 'id', 'aria-label'],
+  link: ['rel', 'href', 'type', 'media', 'sizes'],
+  script: ['src', 'type', 'defer', 'async', 'crossorigin'],
+  input: ['type', 'name', 'id', 'value', 'placeholder', 'required', 'disabled', 'readonly', 'min', 'max', 'step', 'pattern', 'autocomplete', 'class'],
+  button: ['type', 'disabled', 'name', 'value', 'class', 'id', 'aria-label'],
+  form: ['action', 'method', 'autocomplete', 'novalidate', 'class', 'id'],
+  label: ['for', 'class', 'id'],
+  video: ['src', 'poster', 'controls', 'autoplay', 'muted', 'loop', 'playsinline', 'width', 'height'],
+  audio: ['src', 'controls', 'autoplay', 'muted', 'loop'],
+  source: ['src', 'srcset', 'type', 'media'],
+  iframe: ['src', 'title', 'width', 'height', 'loading', 'sandbox', 'allow'],
+  meta: ['name', 'content', 'charset', 'http-equiv'],
+  textarea: ['name', 'id', 'rows', 'cols', 'placeholder', 'required', 'disabled', 'readonly', 'class'],
+  select: ['name', 'id', 'required', 'disabled', 'multiple', 'class'],
+  option: ['value', 'selected', 'disabled'],
+};
 
 export const HTML_ATTRIBUTES: CompletionItemData[] = [
   { label: 'class', type: 'attribute', popularity: 100, detail: 'CSS class names', snippet: 'class="$1"' },
@@ -169,5 +200,45 @@ export const ATTRIBUTE_VALUES: Record<string, CompletionItemData[]> = {
     { label: 'username', type: 'value', popularity: 85, detail: 'Account username' },
     { label: 'current-password', type: 'value', popularity: 84, detail: 'Current account password' },
     { label: 'new-password', type: 'value', popularity: 83, detail: 'Create new password' }
+  ],
+  loading: [
+    { label: 'lazy', type: 'value', popularity: 98, detail: 'Defer loading until near viewport' },
+    { label: 'eager', type: 'value', popularity: 85, detail: 'Load immediately' }
+  ],
+  dir: [
+    { label: 'rtl', type: 'value', popularity: 98, detail: 'Right-to-left text direction (Arabic)' },
+    { label: 'ltr', type: 'value', popularity: 96, detail: 'Left-to-right text direction (English)' },
+    { label: 'auto', type: 'value', popularity: 88, detail: 'Detect direction automatically from content' }
+  ],
+  lang: [
+    { label: 'ar', type: 'value', popularity: 96, detail: 'Arabic language code' },
+    { label: 'en', type: 'value', popularity: 98, detail: 'English language code' },
+    { label: 'fr', type: 'value', popularity: 78, detail: 'French language code' },
+    { label: 'es', type: 'value', popularity: 78, detail: 'Spanish language code' }
+  ],
+  role: [
+    { label: 'button', type: 'value', popularity: 95, detail: 'Interactive clickable control' },
+    { label: 'dialog', type: 'value', popularity: 92, detail: 'Modal or non-modal dialog' },
+    { label: 'navigation', type: 'value', popularity: 88, detail: 'Collection of navigation links' },
+    { label: 'main', type: 'value', popularity: 86, detail: 'Primary document content' },
+    { label: 'tablist', type: 'value', popularity: 80, detail: 'Container for tab controls' },
+    { label: 'tab', type: 'value', popularity: 80, detail: 'Individual selectable tab' }
+  ],
+  'aria-hidden': [
+    { label: 'true', type: 'value', popularity: 98, detail: 'Hide decorative element from screen readers' },
+    { label: 'false', type: 'value', popularity: 90, detail: 'Expose element to screen readers' }
+  ],
+  'aria-expanded': [
+    { label: 'false', type: 'value', popularity: 96, detail: 'Controlled region is collapsed' },
+    { label: 'true', type: 'value', popularity: 96, detail: 'Controlled region is expanded' }
+  ],
+  decoding: [
+    { label: 'async', type: 'value', popularity: 95, detail: 'Decode image asynchronously' },
+    { label: 'sync', type: 'value', popularity: 82, detail: 'Decode synchronously' },
+    { label: 'auto', type: 'value', popularity: 85, detail: 'Browser chooses decoding mode' }
+  ],
+  crossorigin: [
+    { label: 'anonymous', type: 'value', popularity: 95, detail: 'CORS without credentials' },
+    { label: 'use-credentials', type: 'value', popularity: 80, detail: 'CORS with credentials' }
   ]
 };

@@ -11,7 +11,6 @@ import {
   MoreVertical,
   ChevronRight,
   ChevronDown,
-  Sparkles,
   Files,
   Trash2,
   Edit2,
@@ -22,22 +21,30 @@ import {
   Check,
   ChevronsUpDown,
   Plus,
+  GraduationCap,
+  HardDrive,
+  RefreshCw,
+  Unlink,
+  RotateCcw,
 } from 'lucide-react';
-import { Project, ProjectFile, LanguageMode, formatBytes } from '../types/editor';
 import {
-  normalizePath,
-  getParentPath,
-  getBaseName,
-  isImageFile,
-  findFileByPath,
-} from '../utils/pathUtils';
+  ExerciseCheckResult,
+  LearningExercise,
+  LearningProgress,
+  Project,
+  ProjectFile,
+  UILanguage,
+} from '../types/editor';
+import { normalizePath, getParentPath, isImageFile } from '../utils/pathUtils';
 import { findReferencesToImage } from '../utils/previewRewriter';
-import { AutocompleteSuggestion } from '../utils/autocompleteEngine';
-import { LeftSuggestionsPanel } from './LeftSuggestionsPanel';
+import { t, isRtlLanguage } from '../utils/i18n';
+import { LearnPanel } from './LearnPanel';
 
 interface ExplorerSidebarProps {
   isOpen: boolean;
   onClose: () => void;
+  activeTab: 'explorer' | 'learn';
+  onChangeTab: (tab: 'explorer' | 'learn') => void;
   projects: Project[];
   activeProject: Project;
   onSelectProject: (projectId: string) => void;
@@ -46,28 +53,45 @@ interface ExplorerSidebarProps {
   onDuplicateProject: (projectId: string) => void;
   onDeleteProject: (projectId: string) => void;
   onExportProjectZip: () => void;
+  onRequestResetStarter: () => void;
   files: ProjectFile[];
   activeFileId: string | null;
   onSelectFile: (fileId: string) => void;
   onCreateFile: (path: string, kind: 'text' | 'image', initialContent?: string, blob?: Blob) => void;
   onRenameFile: (fileId: string, newPath: string) => void;
   onDeleteFile: (fileId: string) => void;
+  onRenameFolder: (oldFolderPath: string, newFolderPath: string) => void;
+  onDeleteFolder: (folderPath: string) => void;
   onDuplicateFile: (fileId: string) => void;
   onMoveFile: (fileId: string, targetFolderPath: string) => void;
   onUploadFiles: (fileList: FileList, targetFolder?: string) => void;
+  // Local disk 2-way folder sync
+  fsSupported: boolean;
+  linkedFolderName: string | null;
+  onOpenLocalFolder: () => void;
+  onPullFromLocalFolder: () => void;
+  onPushToLocalFolder: () => void;
+  onUnlinkLocalFolder: () => void;
+  // Learning mode props
+  learnActiveExercise: LearningExercise | null;
+  learnProgress: LearningProgress;
+  learnCheckResults: ExerciseCheckResult[] | null;
+  learnJustCompleted: boolean;
+  learnIsChecking: boolean;
+  onLearnSelectExercise: (ex: LearningExercise) => void;
+  onLearnExitExercise: () => void;
+  onLearnCheckSolution: () => void;
+  onLearnResetExercise: () => void;
+  onLearnNextExercise: () => void;
   width: number;
   onWidthChange: (newWidth: number) => void;
-  // Suggestions tab props
-  suggestions: AutocompleteSuggestion[];
-  onSelectSuggestion: (suggestion: AutocompleteSuggestion) => void;
-  activeLanguage: LanguageMode;
+  language: UILanguage;
   isDark: boolean;
 }
 
-// Tree node definition for folders and files
 interface TreeNode {
   name: string;
-  path: string; // folder path or file path
+  path: string;
   isFolder: boolean;
   file?: ProjectFile;
   children: TreeNode[];
@@ -76,6 +100,8 @@ interface TreeNode {
 export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   isOpen,
   onClose,
+  activeTab,
+  onChangeTab,
   projects,
   activeProject,
   onSelectProject,
@@ -84,23 +110,40 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   onDuplicateProject,
   onDeleteProject,
   onExportProjectZip,
+  onRequestResetStarter,
   files,
   activeFileId,
   onSelectFile,
   onCreateFile,
   onRenameFile,
   onDeleteFile,
+  onRenameFolder,
+  onDeleteFolder,
   onDuplicateFile,
   onMoveFile,
   onUploadFiles,
+  fsSupported,
+  linkedFolderName,
+  onOpenLocalFolder,
+  onPullFromLocalFolder,
+  onPushToLocalFolder,
+  onUnlinkLocalFolder,
+  learnActiveExercise,
+  learnProgress,
+  learnCheckResults,
+  learnJustCompleted,
+  learnIsChecking,
+  onLearnSelectExercise,
+  onLearnExitExercise,
+  onLearnCheckSolution,
+  onLearnResetExercise,
+  onLearnNextExercise,
   width,
   onWidthChange,
-  suggestions,
-  onSelectSuggestion,
-  activeLanguage,
+  language,
   isDark,
 }) => {
-  const [activeTab, setActiveTab] = useState<'files' | 'suggestions'>('files');
+  const isRtl = isRtlLanguage(language);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set(['']));
   const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
   const [projectActionModal, setProjectActionModal] = useState<{
@@ -110,43 +153,41 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   } | null>(null);
   const [modalInputValue, setModalInputValue] = useState('');
 
-  // Inline creation / rename state
   const [inlineAction, setInlineAction] = useState<{
-    type: 'newFile' | 'newFolder' | 'rename';
+    type: 'newFile' | 'newFolder' | 'rename' | 'renameFolder';
     parentFolder: string;
     fileId?: string;
+    folderPath?: string;
     initialName?: string;
   } | null>(null);
   const [inlineValue, setInlineValue] = useState('');
 
-  // Context menu state
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
     node: TreeNode;
   } | null>(null);
 
-  // Delete file confirmation modal with reference check
   const [deleteConfirm, setDeleteConfirm] = useState<{
     file: ProjectFile;
     references: string[];
   } | null>(null);
 
-  // Drag and drop state
+  const [folderDeleteConfirm, setFolderDeleteConfirm] = useState<{
+    folderPath: string;
+    fileCount: number;
+  } | null>(null);
+
   const [draggedFileId, setDraggedFileId] = useState<string | null>(null);
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
 
-  // Hidden file upload input
   const fileInputRef = useRef<HTMLInputElement>(null);
   const targetUploadFolderRef = useRef<string>('');
   const isResizingRef = useRef(false);
   const longPressTimerRef = useRef<any>(null);
 
-  // Build tree from files
   const fileTree = useMemo(() => {
     const root: TreeNode = { name: '', path: '', isFolder: true, children: [] };
-
-    // Sort files alphabetically with folders first
     const sortedFiles = [...files].sort((a, b) => (a.path || a.name).localeCompare(b.path || b.name));
 
     for (const file of sortedFiles) {
@@ -160,7 +201,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
         const currentPath = segments.slice(0, i + 1).join('/');
 
         if (isLast) {
-          // File node
           current.children.push({
             name: seg,
             path: currentPath,
@@ -169,7 +209,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
             children: [],
           });
         } else {
-          // Folder node
           let folderNode = current.children.find((c) => c.isFolder && c.name === seg);
           if (!folderNode) {
             folderNode = {
@@ -185,7 +224,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
       }
     }
 
-    // Sort children: folders first, then files
     const sortChildren = (node: TreeNode) => {
       node.children.sort((a, b) => {
         if (a.isFolder === b.isFolder) {
@@ -200,7 +238,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     return root;
   }, [files]);
 
-  // Expand parents of active file automatically
   useEffect(() => {
     if (!activeFileId) return;
     const activeFile = files.find((f) => f.id === activeFileId);
@@ -221,7 +258,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     }
   }, [activeFileId, files]);
 
-  // Handle resizing drag
   const handleResizeStart = (e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault();
     isResizingRef.current = true;
@@ -230,9 +266,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
 
     const onMove = (moveEvent: MouseEvent | TouchEvent) => {
       if (!isResizingRef.current) return;
-      const clientX =
-        'touches' in moveEvent ? moveEvent.touches[0].clientX : moveEvent.clientX;
-      const newWidth = Math.min(Math.max(clientX, 180), 420);
+      const clientX = 'touches' in moveEvent ? moveEvent.touches[0].clientX : moveEvent.clientX;
+      const rawWidth = isRtl ? window.innerWidth - clientX : clientX;
+      const newWidth = Math.min(Math.max(rawWidth, 200), 420);
       onWidthChange(newWidth);
     };
 
@@ -252,9 +288,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     window.addEventListener('touchend', onEnd);
   };
 
-  // Close context menu on outside click
   useEffect(() => {
-    const handleOutsideClick = (e: MouseEvent) => {
+    const handleOutsideClick = () => {
       setContextMenu(null);
       setIsProjectDropdownOpen(false);
     };
@@ -278,17 +313,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     setExpandedFolders(new Set());
   };
 
-  const expandAllFolders = () => {
-    const all = new Set<string>();
-    const collect = (node: TreeNode) => {
-      if (node.isFolder && node.path) all.add(node.path);
-      node.children.forEach(collect);
-    };
-    collect(fileTree);
-    setExpandedFolders(all);
-  };
-
-  // Trigger inline creation
   const startCreateFile = (parentFolder = '') => {
     if (parentFolder) {
       setExpandedFolders((prev) => new Set(prev).add(parentFolder));
@@ -306,6 +330,16 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   };
 
   const startRename = (node: TreeNode) => {
+    if (node.isFolder) {
+      setInlineAction({
+        type: 'renameFolder',
+        parentFolder: getParentPath(node.path),
+        folderPath: node.path,
+        initialName: node.name,
+      });
+      setInlineValue(node.name);
+      return;
+    }
     if (!node.file) return;
     setInlineAction({
       type: 'rename',
@@ -318,7 +352,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
 
   const handleInlineSubmit = () => {
     if (!inlineAction) return;
-    const cleanName = inlineValue.trim();
+    const cleanName = inlineValue.trim().replace(/[\\/]/g, '');
     if (!cleanName) {
       setInlineAction(null);
       return;
@@ -331,16 +365,24 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
       const isImg = isImageFile(cleanName);
       onCreateFile(targetPath, isImg ? 'image' : 'text');
     } else if (inlineAction.type === 'newFolder') {
-      // Create empty placeholder file inside folder so git/IndexedDB keeps it
       const targetPath = inlineAction.parentFolder
         ? `${inlineAction.parentFolder}/${cleanName}/.keep`
         : `${cleanName}/.keep`;
       onCreateFile(targetPath, 'text', '');
+      const folderFullPath = inlineAction.parentFolder
+        ? `${inlineAction.parentFolder}/${cleanName}`
+        : cleanName;
+      setExpandedFolders((prev) => new Set(prev).add(folderFullPath));
     } else if (inlineAction.type === 'rename' && inlineAction.fileId) {
       const targetPath = inlineAction.parentFolder
         ? `${inlineAction.parentFolder}/${cleanName}`
         : cleanName;
       onRenameFile(inlineAction.fileId, targetPath);
+    } else if (inlineAction.type === 'renameFolder' && inlineAction.folderPath) {
+      const targetPath = inlineAction.parentFolder
+        ? `${inlineAction.parentFolder}/${cleanName}`
+        : cleanName;
+      onRenameFolder(inlineAction.folderPath, targetPath);
     }
 
     setInlineAction(null);
@@ -352,24 +394,33 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     setDeleteConfirm({ file, references: refs });
   };
 
-  // Context menu handling
+  const handleDeleteFolderPrompt = (folderPath: string) => {
+    const clean = normalizePath(folderPath);
+    const count = files.filter((f) => {
+      const p = normalizePath(f.path || f.name);
+      return f.name !== '.keep' && (p === clean || p.startsWith(`${clean}/`));
+    }).length;
+    setFolderDeleteConfirm({ folderPath: clean, fileCount: count });
+  };
+
   const handleContextMenu = (e: React.MouseEvent, node: TreeNode) => {
     e.preventDefault();
     e.stopPropagation();
+    const menuWidth = 196;
+    const menuHeight = 230;
     setContextMenu({
-      x: Math.min(e.clientX, window.innerWidth - 180),
-      y: Math.min(e.clientY, window.innerHeight - 220),
+      x: Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8)),
+      y: Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight - 8)),
       node,
     });
   };
 
-  // Touch long press for context menu
   const handleTouchStart = (e: React.TouchEvent, node: TreeNode) => {
     const touch = e.touches[0];
     longPressTimerRef.current = setTimeout(() => {
       setContextMenu({
-        x: Math.min(touch.clientX, window.innerWidth - 180),
-        y: Math.min(touch.clientY, window.innerHeight - 220),
+        x: Math.max(8, Math.min(touch.clientX, window.innerWidth - 204)),
+        y: Math.max(8, Math.min(touch.clientY, window.innerHeight - 238)),
         node,
       });
     }, 550);
@@ -382,7 +433,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     }
   };
 
-  // Drag and drop file movement
   const handleDragStart = (e: React.DragEvent, fileId: string) => {
     e.dataTransfer.setData('text/plain', fileId);
     setDraggedFileId(fileId);
@@ -399,139 +449,183 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     setDragOverFolder(null);
   };
 
-  // File type icon getter
   const getFileIcon = (fileName: string, isImage?: boolean) => {
     const ext = fileName.split('.').pop()?.toLowerCase();
     if (isImage || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'ico'].includes(ext || '')) {
-      return <FileImage className="w-4 h-4 text-emerald-400 shrink-0" />;
+      return <FileImage className="w-4 h-4 text-emerald-500 shrink-0" />;
     }
     if (ext === 'svg') {
-      return <FileCode className="w-4 h-4 text-cyan-400 shrink-0" />;
+      return <FileCode className="w-4 h-4 text-cyan-500 shrink-0" />;
     }
     if (ext === 'html') {
-      return <FileCode className="w-4 h-4 text-orange-400 shrink-0" />;
+      return <FileCode className="w-4 h-4 text-orange-500 shrink-0" />;
     }
     if (ext === 'css') {
-      return <FileCode className="w-4 h-4 text-sky-400 shrink-0" />;
+      return <FileCode className="w-4 h-4 text-sky-500 shrink-0" />;
     }
     if (['js', 'jsx', 'ts', 'tsx'].includes(ext || '')) {
-      return <FileCode className="w-4 h-4 text-amber-400 shrink-0" />;
+      return <FileCode className="w-4 h-4 text-amber-500 shrink-0" />;
     }
     if (ext === 'json') {
-      return <FileCode className="w-4 h-4 text-yellow-300 shrink-0" />;
+      return <FileCode className="w-4 h-4 text-yellow-500 shrink-0" />;
     }
     return <FileText className="w-4 h-4 text-slate-400 shrink-0" />;
   };
 
-  // Render tree node recursively
   const renderTreeNode = (node: TreeNode, depth: number) => {
-    if (node.name === '.keep') return null; // hide folder keep markers
+    if (node.name === '.keep') return null;
 
     if (node.isFolder) {
       const isExpanded = expandedFolders.has(node.path);
       const isTarget = dragOverFolder === node.path;
+      const isRenamingThisFolder =
+        inlineAction?.type === 'renameFolder' && inlineAction.folderPath === node.path;
 
       return (
-        <div key={node.path || 'root'} className="select-none">
-          {node.path !== '' && (
-            <div
-              className={`group flex items-center justify-between py-1 px-1.5 rounded-md cursor-pointer transition text-xs ${
-                isTarget
-                  ? 'bg-sky-500/30 text-sky-200'
-                  : isDark
-                  ? 'hover:bg-slate-800/80 text-slate-300 hover:text-white'
-                  : 'hover:bg-slate-200 text-slate-700 hover:text-black'
-              }`}
-              style={{ paddingLeft: `${Math.max(depth * 12, 6)}px` }}
-              onClick={() => toggleFolder(node.path)}
-              onContextMenu={(e) => handleContextMenu(e, node)}
-              onTouchStart={(e) => handleTouchStart(e, node)}
-              onTouchEnd={handleTouchEnd}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOverFolder(node.path);
-              }}
-              onDragLeave={() => setDragOverFolder(null)}
-              onDrop={(e) => handleDropOnFolder(e, node.path)}
-            >
-              <div className="flex items-center gap-1.5 overflow-hidden">
-                <span className="text-slate-400">
+        <div key={node.path || 'root'} className="select-none" role="group">
+          {node.path !== '' &&
+            (isRenamingThisFolder ? (
+              <div
+                className="flex items-center gap-1 px-1.5 py-1 text-xs"
+                style={{ paddingInlineStart: `${Math.max(depth * 12, 6)}px` }}
+              >
+                <Folder className="w-4 h-4 text-amber-500 shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={inlineValue}
+                  onChange={(e) => setInlineValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleInlineSubmit();
+                    if (e.key === 'Escape') setInlineAction(null);
+                  }}
+                  onBlur={handleInlineSubmit}
+                  className={`pc-code-ltr flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs outline-none font-mono border border-cyan-500 ${
+                    isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'
+                  }`}
+                />
+              </div>
+            ) : (
+              <div
+                role="treeitem"
+                tabIndex={0}
+                aria-expanded={isExpanded}
+                aria-label={node.name}
+                className={`group min-h-[34px] flex items-center justify-between py-1 px-1.5 rounded-md cursor-pointer transition text-xs ${
+                  isTarget
+                    ? 'bg-sky-500/30 text-sky-900 dark:text-sky-200'
+                    : isDark
+                    ? 'hover:bg-slate-800/80 text-slate-300 hover:text-white'
+                    : 'hover:bg-slate-200 text-slate-800 hover:text-black'
+                }`}
+                style={{ paddingInlineStart: `${Math.max(depth * 12, 6)}px` }}
+                onClick={() => toggleFolder(node.path)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    toggleFolder(node.path);
+                  } else if (e.key === 'ArrowRight' && !isExpanded) {
+                    e.preventDefault();
+                    toggleFolder(node.path);
+                  } else if (e.key === 'ArrowLeft' && isExpanded) {
+                    e.preventDefault();
+                    toggleFolder(node.path);
+                  }
+                }}
+                onContextMenu={(e) => handleContextMenu(e, node)}
+                onTouchStart={(e) => handleTouchStart(e, node)}
+                onTouchEnd={handleTouchEnd}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverFolder(node.path);
+                }}
+                onDragLeave={() => setDragOverFolder(null)}
+                onDrop={(e) => handleDropOnFolder(e, node.path)}
+              >
+                <div className="flex items-center gap-1.5 overflow-hidden">
+                  <span className="text-slate-400">
+                    {isExpanded ? (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                  </span>
                   {isExpanded ? (
-                    <ChevronDown className="w-3.5 h-3.5" />
+                    <FolderOpen className="w-4 h-4 text-amber-500 shrink-0" />
                   ) : (
-                    <ChevronRight className="w-3.5 h-3.5" />
+                    <Folder className="w-4 h-4 text-amber-500 shrink-0" />
                   )}
-                </span>
-                {isExpanded ? (
-                  <FolderOpen className="w-4 h-4 text-amber-400 shrink-0" />
-                ) : (
-                  <Folder className="w-4 h-4 text-amber-400 shrink-0" />
-                )}
-                <span className="font-medium truncate">{node.name}</span>
-              </div>
+                  <span className="font-medium truncate">{node.name}</span>
+                </div>
 
-              {/* Folder quick actions */}
-              <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 shrink-0 transition">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    startCreateFile(node.path);
-                  }}
-                  className="p-1 hover:bg-slate-700/60 rounded text-slate-400 hover:text-white"
-                  title="New file in this folder"
-                >
-                  <FilePlus className="w-3 h-3" />
-                </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    targetUploadFolderRef.current = node.path;
-                    fileInputRef.current?.click();
-                  }}
-                  className="p-1 hover:bg-slate-700/60 rounded text-slate-400 hover:text-white"
-                  title="Upload here"
-                >
-                  <Upload className="w-3 h-3" />
-                </button>
+                {/* Folder actions visible cleanly on touch and desktop hover */}
+                <div className="flex items-center gap-0.5 shrink-0 opacity-75 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startCreateFile(node.path);
+                    }}
+                    className={`p-1 rounded transition ${
+                      isDark ? 'hover:bg-slate-700 text-slate-300' : 'hover:bg-slate-300 text-slate-700'
+                    }`}
+                    title={t(language, 'newFileHere')}
+                    aria-label={t(language, 'newFileHere')}
+                  >
+                    <FilePlus className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleContextMenu(e, node);
+                    }}
+                    className={`p-1 rounded transition ${
+                      isDark ? 'hover:bg-slate-700 text-slate-300' : 'hover:bg-slate-300 text-slate-700'
+                    }`}
+                    title={node.name}
+                    aria-label={`Folder options ${node.name}`}
+                  >
+                    <MoreVertical className="w-3 h-3" />
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            ))}
 
-          {/* Children nodes if expanded */}
           {(isExpanded || node.path === '') && (
             <div>
-              {/* Inline input if creating file/folder inside this folder */}
-              {inlineAction && inlineAction.parentFolder === node.path && (
-                <div
-                  className="flex items-center gap-1 px-1.5 py-1 text-xs"
-                  style={{ paddingLeft: `${(depth + 1) * 12}px` }}
-                >
-                  {inlineAction.type === 'newFolder' ? (
-                    <Folder className="w-4 h-4 text-amber-400 shrink-0" />
-                  ) : (
-                    <FileCode className="w-4 h-4 text-cyan-400 shrink-0" />
-                  )}
-                  <input
-                    type="text"
-                    autoFocus
-                    value={inlineValue}
-                    onChange={(e) => setInlineValue(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleInlineSubmit();
-                      if (e.key === 'Escape') setInlineAction(null);
-                    }}
-                    onBlur={handleInlineSubmit}
-                    placeholder={
-                      inlineAction.type === 'newFolder' ? 'Folder name...' : 'filename.ext...'
-                    }
-                    className={`flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs outline-hidden font-mono ${
-                      isDark
-                        ? 'bg-slate-900 border border-cyan-500 text-white'
-                        : 'bg-white border border-cyan-500 text-slate-900'
-                    }`}
-                  />
-                </div>
-              )}
+              {inlineAction &&
+                (inlineAction.type === 'newFile' || inlineAction.type === 'newFolder') &&
+                inlineAction.parentFolder === node.path &&
+                node.path !== '' && (
+                  <div
+                    className="flex items-center gap-1 px-1.5 py-1 text-xs"
+                    style={{ paddingInlineStart: `${(depth + 1) * 12}px` }}
+                  >
+                    {inlineAction.type === 'newFolder' ? (
+                      <Folder className="w-4 h-4 text-amber-500 shrink-0" />
+                    ) : (
+                      <FileCode className="w-4 h-4 text-cyan-500 shrink-0" />
+                    )}
+                    <input
+                      type="text"
+                      autoFocus
+                      value={inlineValue}
+                      onChange={(e) => setInlineValue(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleInlineSubmit();
+                        if (e.key === 'Escape') setInlineAction(null);
+                      }}
+                      onBlur={handleInlineSubmit}
+                      placeholder={
+                        inlineAction.type === 'newFolder' ? 'folder-name' : 'filename.ext'
+                      }
+                      className={`pc-code-ltr flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs outline-none font-mono border border-cyan-500 ${
+                        isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'
+                      }`}
+                    />
+                  </div>
+                )}
 
               {node.children.map((child) => renderTreeNode(child, depth + (node.path ? 1 : 0)))}
             </div>
@@ -540,7 +634,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
       );
     }
 
-    // Render File Node
     const file = node.file!;
     const isActive = file.id === activeFileId;
     const isEditingThis = inlineAction?.type === 'rename' && inlineAction.fileId === file.id;
@@ -550,7 +643,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
         <div
           key={file.id}
           className="flex items-center gap-1 px-1.5 py-1 text-xs"
-          style={{ paddingLeft: `${depth * 12}px` }}
+          style={{ paddingInlineStart: `${depth * 12}px` }}
         >
           {getFileIcon(node.name, file.kind === 'image')}
           <input
@@ -563,10 +656,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
               if (e.key === 'Escape') setInlineAction(null);
             }}
             onBlur={handleInlineSubmit}
-            className={`flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs outline-hidden font-mono ${
-              isDark
-                ? 'bg-slate-900 border border-cyan-500 text-white'
-                : 'bg-white border border-cyan-500 text-slate-900'
+            className={`pc-code-ltr flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs outline-none font-mono border border-cyan-500 ${
+              isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'
             }`}
           />
         </div>
@@ -576,37 +667,49 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     return (
       <div
         key={file.id}
+        role="treeitem"
+        tabIndex={0}
+        aria-selected={isActive}
         draggable
         onDragStart={(e) => handleDragStart(e, file.id)}
         onClick={() => onSelectFile(file.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectFile(file.id);
+          }
+        }}
         onContextMenu={(e) => handleContextMenu(e, node)}
         onTouchStart={(e) => handleTouchStart(e, node)}
         onTouchEnd={handleTouchEnd}
-        style={{ paddingLeft: `${depth * 12}px` }}
-        className={`group flex items-center justify-between py-1 px-1.5 rounded-md cursor-pointer transition text-xs ${
+        style={{ paddingInlineStart: `${Math.max(depth * 12, 8)}px` }}
+        className={`group min-h-[34px] flex items-center justify-between py-1 px-1.5 rounded-md cursor-pointer transition text-xs ${
           isActive
             ? isDark
-              ? 'bg-cyan-500/20 text-cyan-200 border-l-2 border-cyan-400 font-semibold'
-              : 'bg-cyan-100 text-cyan-950 border-l-2 border-cyan-500 font-semibold'
+              ? 'bg-cyan-500/20 text-cyan-200 font-semibold'
+              : 'bg-sky-100 text-sky-950 font-semibold'
             : isDark
             ? 'hover:bg-slate-800/80 text-slate-300 hover:text-white'
-            : 'hover:bg-slate-200 text-slate-700 hover:text-black'
+            : 'hover:bg-slate-200 text-slate-800 hover:text-black'
         }`}
       >
         <div className="flex items-center gap-1.5 overflow-hidden">
           {getFileIcon(node.name, file.kind === 'image')}
-          <span className="font-mono truncate">{node.name}</span>
+          <span className="pc-code-ltr font-mono truncate">{node.name}</span>
         </div>
 
-        {/* Hover / context quick trigger */}
-        <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 shrink-0 transition">
+        <div className="flex items-center gap-1 shrink-0 opacity-75 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition">
           <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation();
               handleContextMenu(e, node);
             }}
-            className="p-1 hover:bg-slate-700/60 rounded text-slate-400 hover:text-white"
-            title="Options"
+            className={`p-1 rounded transition ${
+              isDark ? 'hover:bg-slate-700 text-slate-300' : 'hover:bg-slate-300 text-slate-700'
+            }`}
+            title={node.name}
+            aria-label={`File options ${node.name}`}
           >
             <MoreVertical className="w-3 h-3" />
           </button>
@@ -619,7 +722,6 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
 
   return (
     <>
-      {/* Mobile Backdrop */}
       <div
         className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs md:hidden"
         onClick={onClose}
@@ -627,80 +729,119 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
 
       <aside
         style={{ width: `${width}px` }}
-        className={`fixed md:relative top-0 bottom-0 left-0 z-40 md:z-20 h-full flex flex-col border-r shrink-0 transition-all shadow-xl md:shadow-none ${
-          isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-slate-50 border-slate-200 text-slate-900'
+        className={`fixed md:relative top-0 bottom-0 start-0 z-40 md:z-20 h-full flex flex-col border-e shrink-0 transition-all shadow-xl md:shadow-none ${
+          isDark
+            ? 'bg-slate-900 border-slate-800 text-slate-100'
+            : 'bg-slate-50 border-slate-200 text-slate-900'
         }`}
       >
-        {/* Top Tab Bar (Files / Suggestions) */}
-        <div className="flex items-center border-b border-slate-800 bg-slate-950/60 shrink-0">
-          <button
-            onClick={() => setActiveTab('files')}
-            className={`flex-1 py-2 px-3 flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition ${
-              activeTab === 'files'
-                ? 'border-cyan-400 text-cyan-300 bg-slate-900/60'
-                : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/30'
-            }`}
-          >
-            <Files className="w-3.5 h-3.5" />
-            <span>Files</span>
-          </button>
+        {/* Top Segmented Explorer / Learn Switcher */}
+        <div
+          className={`flex items-center justify-between p-1.5 border-b shrink-0 gap-1 ${
+            isDark ? 'border-slate-800 bg-slate-950/70' : 'border-slate-200 bg-slate-100'
+          }`}
+        >
+          <div className="flex-1 grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => onChangeTab('explorer')}
+              className={`min-h-[32px] px-2 py-1 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                activeTab === 'explorer'
+                  ? isDark
+                    ? 'bg-slate-800 text-cyan-300 shadow-xs'
+                    : 'bg-white text-sky-700 shadow-xs'
+                  : isDark
+                  ? 'text-slate-400 hover:text-slate-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Files className="w-3.5 h-3.5" />
+              <span>{t(language, 'explorerTab')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeTab('learn')}
+              className={`min-h-[32px] px-2 py-1 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                activeTab === 'learn'
+                  ? isDark
+                    ? 'bg-slate-800 text-amber-300 shadow-xs'
+                    : 'bg-white text-amber-700 shadow-xs'
+                  : isDark
+                  ? 'text-slate-400 hover:text-slate-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <GraduationCap className="w-3.5 h-3.5" />
+              <span>{t(language, 'learnTab')}</span>
+            </button>
+          </div>
 
           <button
-            onClick={() => setActiveTab('suggestions')}
-            className={`flex-1 py-2 px-3 flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition ${
-              activeTab === 'suggestions'
-                ? 'border-cyan-400 text-cyan-300 bg-slate-900/60'
-                : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/30'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Suggestions</span>
-            {suggestions.length > 0 && (
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
-            )}
-          </button>
-
-          {/* Close button on mobile */}
-          <button
+            type="button"
             onClick={onClose}
-            className="md:hidden p-2 text-slate-400 hover:text-white"
-            title="Close Sidebar"
+            className={`md:hidden p-1.5 rounded-lg transition ${
+              isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-black'
+            }`}
+            title={t(language, 'close')}
+            aria-label={t(language, 'close')}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Tab 1: Files Explorer */}
-        {activeTab === 'files' && (
+        {activeTab === 'learn' ? (
+          <LearnPanel
+            activeExercise={learnActiveExercise}
+            progress={learnProgress}
+            checkResults={learnCheckResults}
+            justCompleted={learnJustCompleted}
+            isChecking={learnIsChecking}
+            onSelectExercise={onLearnSelectExercise}
+            onExitExercise={onLearnExitExercise}
+            onCheckSolution={onLearnCheckSolution}
+            onResetExercise={onLearnResetExercise}
+            onNextExercise={onLearnNextExercise}
+            language={language}
+            isDark={isDark}
+          />
+        ) : (
           <div className="flex-1 flex flex-col overflow-hidden">
             {/* Project Switcher Bar */}
-            <div className="relative p-2 border-b border-slate-800/80 bg-slate-950/40">
+            <div
+              className={`relative p-2 border-b ${
+                isDark ? 'border-slate-800/80 bg-slate-950/40' : 'border-slate-200 bg-slate-100/70'
+              }`}
+            >
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsProjectDropdownOpen(!isProjectDropdownOpen);
                 }}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-left transition ${
+                className={`w-full min-h-[36px] flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-start transition ${
                   isDark
                     ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700/80 text-slate-200'
-                    : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800 shadow-2xs'
+                    : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-900 shadow-2xs'
                 }`}
               >
                 <div className="flex items-center gap-2 overflow-hidden">
-                  <div className="w-2 h-2 rounded-full bg-cyan-400 shrink-0" />
+                  <div className="w-2 h-2 rounded-full bg-cyan-500 shrink-0" />
                   <span className="text-xs font-bold truncate">{activeProject.name}</span>
                 </div>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               </button>
 
-              {/* Project Dropdown */}
               {isProjectDropdownOpen && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute left-2 right-2 top-11 z-50 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-1.5 space-y-1 animate-in fade-in zoom-in-95 duration-100"
+                  className={`absolute start-2 end-2 top-12 z-50 border rounded-xl shadow-2xl p-1.5 space-y-1 ${
+                    isDark
+                      ? 'bg-slate-900 border-slate-700 text-slate-200'
+                      : 'bg-white border-slate-200 text-slate-900'
+                  }`}
                 >
                   <div className="px-2 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    Switch Project
+                    {t(language, 'switchProject')}
                   </div>
 
                   <div className="max-h-44 overflow-y-auto space-y-0.5">
@@ -711,33 +852,41 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                           onSelectProject(proj.id);
                           setIsProjectDropdownOpen(false);
                         }}
-                        className={`group flex items-center justify-between px-2 py-1.5 rounded-md text-xs cursor-pointer ${
+                        className={`flex items-center justify-between px-2 py-1.5 rounded-md text-xs cursor-pointer ${
                           proj.id === activeProject.id
-                            ? 'bg-cyan-500/20 text-cyan-300 font-semibold'
-                            : 'hover:bg-slate-800 text-slate-300'
+                            ? isDark
+                              ? 'bg-cyan-500/20 text-cyan-300 font-semibold'
+                              : 'bg-sky-100 text-sky-900 font-semibold'
+                            : isDark
+                            ? 'hover:bg-slate-800 text-slate-300'
+                            : 'hover:bg-slate-100 text-slate-800'
                         }`}
                       >
                         <span className="truncate">{proj.name}</span>
                         {proj.id === activeProject.id && (
-                          <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          <Check className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
                         )}
                       </div>
                     ))}
                   </div>
 
-                  <div className="border-t border-slate-800 pt-1 space-y-0.5">
+                  <div className={`border-t pt-1 space-y-0.5 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
                     <button
+                      type="button"
                       onClick={() => {
                         setIsProjectDropdownOpen(false);
                         setProjectActionModal({ type: 'create' });
                         setModalInputValue('');
                       }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-cyan-300 hover:bg-slate-800"
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs font-medium ${
+                        isDark ? 'text-cyan-300 hover:bg-slate-800' : 'text-sky-700 hover:bg-slate-100'
+                      }`}
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>New Project</span>
+                      <span>{t(language, 'newProject')}</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         setIsProjectDropdownOpen(false);
                         setProjectActionModal({
@@ -747,33 +896,55 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                         });
                         setModalInputValue(activeProject.name);
                       }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-slate-300 hover:bg-slate-800"
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs ${
+                        isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
+                      }`}
                     >
                       <Edit2 className="w-3.5 h-3.5" />
-                      <span>Rename Project</span>
+                      <span>{t(language, 'renameProject')}</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         setIsProjectDropdownOpen(false);
                         onDuplicateProject(activeProject.id);
                       }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-slate-300 hover:bg-slate-800"
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs ${
+                        isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
+                      }`}
                     >
                       <Copy className="w-3.5 h-3.5" />
-                      <span>Duplicate Project</span>
+                      <span>{t(language, 'duplicateProject')}</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         setIsProjectDropdownOpen(false);
                         onExportProjectZip();
                       }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-slate-300 hover:bg-slate-800"
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs ${
+                        isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
+                      }`}
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>Export Project (ZIP)</span>
+                      <span>{t(language, 'exportZip')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProjectDropdownOpen(false);
+                        onRequestResetStarter();
+                      }}
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs ${
+                        isDark ? 'text-amber-300 hover:bg-slate-800' : 'text-amber-700 hover:bg-amber-50'
+                      }`}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{t(language, 'resetStarterFiles')}</span>
                     </button>
                     {projects.length > 1 && (
                       <button
+                        type="button"
                         onClick={() => {
                           setIsProjectDropdownOpen(false);
                           setProjectActionModal({
@@ -781,10 +952,10 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                             projectId: activeProject.id,
                           });
                         }}
-                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-red-400 hover:bg-red-500/20"
+                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-rose-500 hover:bg-rose-500/15"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete Project</span>
+                        <span>{t(language, 'deleteProject')}</span>
                       </button>
                     )}
                   </div>
@@ -792,41 +963,126 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
               )}
             </div>
 
+            {/* 2-Way Device Folder Sync Strip */}
+            {fsSupported && (
+              <div
+                className={`px-2 py-1.5 border-b text-[11px] flex items-center justify-between gap-1 shrink-0 ${
+                  isDark ? 'border-slate-800 bg-slate-900/70' : 'border-slate-200 bg-white'
+                }`}
+              >
+                {linkedFolderName ? (
+                  <>
+                    <div className="flex items-center gap-1.5 min-w-0 text-emerald-500 font-semibold">
+                      <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate" title={linkedFolderName}>
+                        {linkedFolderName}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={onPullFromLocalFolder}
+                        title={t(language, 'syncFromDisk')}
+                        className={`p-1 rounded transition ${
+                          isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onPushToLocalFolder}
+                        title={t(language, 'syncToDisk')}
+                        className={`p-1 rounded transition ${
+                          isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        <Download className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onUnlinkLocalFolder}
+                        title={t(language, 'unlinkFolder')}
+                        className={`p-1 rounded transition ${
+                          isDark ? 'hover:bg-slate-800 text-rose-400' : 'hover:bg-rose-50 text-rose-600'
+                        }`}
+                      >
+                        <Unlink className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onOpenLocalFolder}
+                    className={`w-full min-h-[30px] px-2 py-1 rounded-md border text-[11px] font-medium flex items-center justify-center gap-1.5 transition ${
+                      isDark
+                        ? 'bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white'
+                        : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <HardDrive className="w-3 h-3 text-indigo-400 shrink-0" />
+                    <span className="truncate">{t(language, 'openDeviceFolder')}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Explorer Actions Toolbar */}
-            <div className="h-9 px-2 flex items-center justify-between border-b border-slate-800/80 bg-slate-900/40 text-xs shrink-0">
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                Explorer
+            <div
+              className={`h-9 px-2 flex items-center justify-between border-b text-xs shrink-0 ${
+                isDark ? 'border-slate-800/80 bg-slate-900/40' : 'border-slate-200 bg-slate-100/60'
+              }`}
+            >
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                {t(language, 'explorerTab')}
               </span>
 
               <div className="flex items-center gap-0.5">
                 <button
+                  type="button"
                   onClick={() => startCreateFile()}
-                  className="p-1 hover:bg-slate-800 rounded text-slate-300 hover:text-white transition"
-                  title="New File"
+                  className={`p-1.5 rounded transition ${
+                    isDark ? 'hover:bg-slate-800 text-slate-300 hover:text-white' : 'hover:bg-slate-200 text-slate-700'
+                  }`}
+                  title={t(language, 'newFile')}
+                  aria-label={t(language, 'newFile')}
                 >
                   <FilePlus className="w-3.5 h-3.5" />
                 </button>
                 <button
+                  type="button"
                   onClick={() => startCreateFolder()}
-                  className="p-1 hover:bg-slate-800 rounded text-slate-300 hover:text-white transition"
-                  title="New Folder"
+                  className={`p-1.5 rounded transition ${
+                    isDark ? 'hover:bg-slate-800 text-slate-300 hover:text-white' : 'hover:bg-slate-200 text-slate-700'
+                  }`}
+                  title={t(language, 'newFolder')}
+                  aria-label={t(language, 'newFolder')}
                 >
                   <FolderPlus className="w-3.5 h-3.5" />
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     targetUploadFolderRef.current = '';
                     fileInputRef.current?.click();
                   }}
-                  className="p-1 hover:bg-slate-800 rounded text-slate-300 hover:text-white transition"
-                  title="Upload Files or Images"
+                  className={`p-1.5 rounded transition ${
+                    isDark ? 'hover:bg-slate-800 text-slate-300 hover:text-white' : 'hover:bg-slate-200 text-slate-700'
+                  }`}
+                  title={t(language, 'uploadFiles')}
+                  aria-label={t(language, 'uploadFiles')}
                 >
                   <Upload className="w-3.5 h-3.5" />
                 </button>
                 <button
+                  type="button"
                   onClick={collapseAllFolders}
-                  className="p-1 hover:bg-slate-800 rounded text-slate-300 hover:text-white transition"
-                  title="Collapse All Folders"
+                  className={`p-1.5 rounded transition ${
+                    isDark ? 'hover:bg-slate-800 text-slate-300 hover:text-white' : 'hover:bg-slate-200 text-slate-700'
+                  }`}
+                  title={t(language, 'collapseAll')}
+                  aria-label={t(language, 'collapseAll')}
                 >
                   <ChevronsUpDown className="w-3.5 h-3.5" />
                 </button>
@@ -835,6 +1091,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
 
             {/* Tree Container */}
             <div
+              role="tree"
+              aria-label={t(language, 'explorerTab')}
               className="flex-1 overflow-y-auto p-1.5 space-y-0.5"
               onDragOver={(e) => {
                 e.preventDefault();
@@ -842,76 +1100,73 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
               }}
               onDrop={(e) => handleDropOnFolder(e, '')}
             >
-              {/* Root inline creation */}
-              {inlineAction && inlineAction.parentFolder === '' && (
-                <div className="flex items-center gap-1 px-1.5 py-1 text-xs">
-                  {inlineAction.type === 'newFolder' ? (
-                    <Folder className="w-4 h-4 text-amber-400 shrink-0" />
-                  ) : (
-                    <FileCode className="w-4 h-4 text-cyan-400 shrink-0" />
-                  )}
-                  <input
-                    type="text"
-                    autoFocus
-                    value={inlineValue}
-                    onChange={(e) => setInlineValue(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleInlineSubmit();
-                      if (e.key === 'Escape') setInlineAction(null);
-                    }}
-                    onBlur={handleInlineSubmit}
-                    placeholder={
-                      inlineAction.type === 'newFolder' ? 'Folder name...' : 'filename.ext...'
-                    }
-                    className={`flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs outline-hidden font-mono ${
-                      isDark
-                        ? 'bg-slate-900 border border-cyan-500 text-white'
-                        : 'bg-white border border-cyan-500 text-slate-900'
-                    }`}
-                  />
-                </div>
-              )}
+              {inlineAction &&
+                (inlineAction.type === 'newFile' || inlineAction.type === 'newFolder') &&
+                inlineAction.parentFolder === '' && (
+                  <div className="flex items-center gap-1 px-1.5 py-1 text-xs">
+                    {inlineAction.type === 'newFolder' ? (
+                      <Folder className="w-4 h-4 text-amber-500 shrink-0" />
+                    ) : (
+                      <FileCode className="w-4 h-4 text-cyan-500 shrink-0" />
+                    )}
+                    <input
+                      type="text"
+                      autoFocus
+                      value={inlineValue}
+                      onChange={(e) => setInlineValue(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleInlineSubmit();
+                        if (e.key === 'Escape') setInlineAction(null);
+                      }}
+                      onBlur={handleInlineSubmit}
+                      placeholder={
+                        inlineAction.type === 'newFolder' ? 'folder-name' : 'filename.ext'
+                      }
+                      className={`pc-code-ltr flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs outline-none font-mono border border-cyan-500 ${
+                        isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'
+                      }`}
+                    />
+                  </div>
+                )}
 
               {fileTree.children.map((child) => renderTreeNode(child, 0))}
 
-              {files.length === 0 && (
-                <div className="p-4 text-center text-xs text-slate-500">
-                  <p>No files in project</p>
-                  <button
-                    onClick={() => startCreateFile()}
-                    className="mt-2 px-2.5 py-1 bg-cyan-600/30 text-cyan-300 rounded hover:bg-cyan-600/50"
-                  >
-                    Create index.html
-                  </button>
+              {files.filter((f) => f.name !== '.keep').length === 0 && !inlineAction && (
+                <div className="p-4 text-center text-xs text-slate-500 space-y-2">
+                  <p>{t(language, 'noFilesOpen')}</p>
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => startCreateFile()}
+                      className="px-3 py-1.5 rounded-lg bg-sky-600 text-white font-semibold hover:bg-sky-500 transition"
+                    >
+                      {t(language, 'newFile')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onRequestResetStarter}
+                      className={`px-3 py-1.5 rounded-lg border font-medium transition ${
+                        isDark ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {t(language, 'restoreStarterFilesBtn')}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
           </div>
         )}
 
-        {/* Tab 2: Suggestions */}
-        {activeTab === 'suggestions' && (
-          <div className="flex-1 overflow-hidden flex flex-col">
-            <LeftSuggestionsPanel
-              suggestions={suggestions}
-              onSelectSuggestion={onSelectSuggestion}
-              language={activeLanguage}
-              onClose={() => setActiveTab('files')}
-              isDark={isDark}
-            />
-          </div>
-        )}
-
-        {/* Desktop Resize Drag Handle */}
+        {/* Resize Handle */}
         <div
           onMouseDown={handleResizeStart}
           onTouchStart={handleResizeStart}
-          className="hidden md:block absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-cyan-500/50 active:bg-cyan-500 transition-colors z-30"
-          title="Drag to resize explorer"
+          className="hidden md:block absolute end-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-cyan-500/50 active:bg-cyan-500 transition-colors z-30"
+          title="Drag to resize sidebar"
         />
       </aside>
 
-      {/* Hidden File Input for Image & Code Uploads */}
       <input
         type="file"
         ref={fileInputRef}
@@ -930,160 +1185,311 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
         <div
           onClick={(e) => e.stopPropagation()}
           style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-          className="fixed z-50 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-1 text-xs w-44 animate-in fade-in zoom-in-95 duration-100"
+          className={`fixed z-50 border rounded-xl shadow-2xl p-1 text-xs w-48 ${
+            isDark
+              ? 'bg-slate-900 border-slate-700 text-slate-200'
+              : 'bg-white border-slate-200 text-slate-900'
+          }`}
         >
           {contextMenu.node.isFolder ? (
             <>
               <button
+                type="button"
                 onClick={() => {
                   startCreateFile(contextMenu.node.path);
                   setContextMenu(null);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-slate-800 transition"
+                className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition ${
+                  isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                }`}
               >
-                <FilePlus className="w-3.5 h-3.5 text-cyan-400" />
-                <span>New File Here</span>
+                <FilePlus className="w-3.5 h-3.5 text-cyan-500" />
+                <span>{t(language, 'newFileHere')}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   startCreateFolder(contextMenu.node.path);
                   setContextMenu(null);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-slate-800 transition"
+                className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition ${
+                  isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                }`}
               >
-                <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
-                <span>New Subfolder</span>
+                <FolderPlus className="w-3.5 h-3.5 text-amber-500" />
+                <span>{t(language, 'newSubfolder')}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   targetUploadFolderRef.current = contextMenu.node.path;
                   fileInputRef.current?.click();
                   setContextMenu(null);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-slate-800 transition"
+                className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition ${
+                  isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                }`}
               >
-                <Upload className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Upload to Folder</span>
+                <Upload className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{t(language, 'uploadToFolder')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  startRename(contextMenu.node);
+                  setContextMenu(null);
+                }}
+                className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition ${
+                  isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                }`}
+              >
+                <Edit2 className="w-3.5 h-3.5 text-sky-500" />
+                <span>{t(language, 'renameFolder')}</span>
+              </button>
+              <div className={`my-1 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`} />
+              <button
+                type="button"
+                onClick={() => {
+                  handleDeleteFolderPrompt(contextMenu.node.path);
+                  setContextMenu(null);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-rose-500 hover:bg-rose-500/15 transition"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{t(language, 'deleteFolder')}</span>
               </button>
             </>
           ) : (
             <>
               <button
+                type="button"
                 onClick={() => {
                   startRename(contextMenu.node);
                   setContextMenu(null);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-slate-800 transition"
+                className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition ${
+                  isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                }`}
               >
-                <Edit2 className="w-3.5 h-3.5 text-sky-400" />
-                <span>Rename</span>
+                <Edit2 className="w-3.5 h-3.5 text-sky-500" />
+                <span>{t(language, 'rename')}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   if (contextMenu.node.file) onDuplicateFile(contextMenu.node.file.id);
                   setContextMenu(null);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-200 hover:bg-slate-800 transition"
+                className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition ${
+                  isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                }`}
               >
-                <Copy className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Duplicate</span>
+                <Copy className="w-3.5 h-3.5 text-indigo-500" />
+                <span>{t(language, 'duplicate')}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
-                  if (contextMenu.node.file) {
-                    handleDeleteWithConfirm(contextMenu.node.file);
-                  }
+                  if (contextMenu.node.file) handleDeleteWithConfirm(contextMenu.node.file);
                   setContextMenu(null);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-red-400 hover:bg-red-500/20 transition"
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-rose-500 hover:bg-rose-500/15 transition"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete</span>
+                <span>{t(language, 'delete')}</span>
               </button>
             </>
           )}
         </div>
       )}
 
-      {/* Delete Confirmation Modal with Reference Warning */}
+      {/* Delete File Confirmation Modal */}
       {deleteConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl max-w-md w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-red-400 font-semibold text-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+        >
+          <div
+            className={`border rounded-2xl shadow-2xl max-w-md w-full overflow-hidden ${
+              isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div
+              className={`p-4 border-b flex items-center justify-between ${
+                isDark ? 'border-slate-800' : 'border-slate-200'
+              }`}
+            >
+              <div className="flex items-center gap-2 text-rose-500 font-semibold text-sm">
                 <AlertTriangle className="w-4 h-4" />
-                <span>Delete File</span>
+                <span>{t(language, 'deleteFileTitle')}</span>
               </div>
               <button
+                type="button"
                 onClick={() => setDeleteConfirm(null)}
-                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"
+                className="p-1 rounded-lg opacity-70 hover:opacity-100"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-4 space-y-3">
-              <p className="text-sm text-slate-200">
-                Are you sure you want to delete{' '}
-                <strong className="text-white">{deleteConfirm.file.path || deleteConfirm.file.name}</strong>?
+              <p className="text-sm">
+                {language === 'ar' ? 'هل تريد حذف الملف' : 'Are you sure you want to delete'}{' '}
+                <strong className="pc-code-ltr font-mono">
+                  {deleteConfirm.file.path || deleteConfirm.file.name}
+                </strong>
+                ?
               </p>
 
               {deleteConfirm.references.length > 0 && (
-                <div className="bg-amber-950/40 border border-amber-600/40 rounded-lg p-3 text-xs text-amber-200 space-y-2">
-                  <div className="flex items-center gap-1.5 font-medium text-amber-300">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    <span>This file is referenced in {deleteConfirm.references.length} file(s):</span>
+                <div
+                  className={`border rounded-lg p-3 text-xs space-y-1.5 ${
+                    isDark
+                      ? 'bg-amber-950/40 border-amber-600/40 text-amber-200'
+                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  <div className="font-semibold">
+                    Referenced in {deleteConfirm.references.length} file(s):
                   </div>
-                  <ul className="list-disc list-inside space-y-1 pl-1 text-amber-300/90 font-mono text-[11px] max-h-32 overflow-y-auto">
+                  <ul className="list-disc list-inside font-mono text-[11px] max-h-28 overflow-y-auto">
                     {deleteConfirm.references.map((refPath, idx) => (
-                      <li key={idx}>
-                        <span className="font-semibold text-white">{refPath}</span>
-                      </li>
+                      <li key={idx}>{refPath}</li>
                     ))}
                   </ul>
-                  <p className="text-[11px] text-amber-400/80">
-                    Deleting it will break these links in your project!
-                  </p>
                 </div>
               )}
             </div>
 
-            <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center justify-end gap-2">
+            <div
+              className={`p-3 border-t flex items-center justify-end gap-2 ${
+                isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
+              }`}
+            >
               <button
+                type="button"
                 onClick={() => setDeleteConfirm(null)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800 transition"
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium ${
+                  isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-200'
+                }`}
               >
-                Cancel
+                {t(language, 'cancel')}
               </button>
               <button
+                type="button"
                 onClick={() => {
                   onDeleteFile(deleteConfirm.file.id);
                   setDeleteConfirm(null);
                 }}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-red-600 hover:bg-red-500 text-white shadow transition"
+                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white shadow transition"
               >
-                Delete File
+                {t(language, 'delete')}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Project Action Modal (Create, Rename, Delete) */}
+      {/* Delete Folder Confirmation Modal */}
+      {folderDeleteConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+        >
+          <div
+            className={`border rounded-2xl shadow-2xl max-w-md w-full overflow-hidden ${
+              isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div
+              className={`p-4 border-b flex items-center justify-between ${
+                isDark ? 'border-slate-800' : 'border-slate-200'
+              }`}
+            >
+              <div className="flex items-center gap-2 text-rose-500 font-semibold text-sm">
+                <AlertTriangle className="w-4 h-4" />
+                <span>{t(language, 'deleteFolderTitle')}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFolderDeleteConfirm(null)}
+                className="p-1 rounded-lg opacity-70 hover:opacity-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-2 text-xs">
+              <p className="text-sm">{t(language, 'deleteFolderBody')}</p>
+              <div
+                className={`pc-code-ltr p-2.5 rounded-lg border font-mono ${
+                  isDark ? 'bg-slate-950 border-slate-800 text-amber-300' : 'bg-slate-100 border-slate-300 text-slate-900'
+                }`}
+              >
+                {folderDeleteConfirm.folderPath}/ ({folderDeleteConfirm.fileCount}{' '}
+                {language === 'ar' ? 'ملف' : 'file(s)'})
+              </div>
+            </div>
+
+            <div
+              className={`p-3 border-t flex items-center justify-end gap-2 ${
+                isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setFolderDeleteConfirm(null)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium ${
+                  isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {t(language, 'cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteFolder(folderDeleteConfirm.folderPath);
+                  setFolderDeleteConfirm(null);
+                }}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white shadow transition"
+              >
+                {t(language, 'deleteFolder')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Project Action Modal */}
       {projectActionModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl max-w-sm w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-slate-100">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+        >
+          <div
+            className={`border rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden ${
+              isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div
+              className={`p-4 border-b flex items-center justify-between ${
+                isDark ? 'border-slate-800' : 'border-slate-200'
+              }`}
+            >
+              <h3 className="font-semibold text-sm">
                 {projectActionModal.type === 'create'
-                  ? 'New Project'
+                  ? t(language, 'newProject')
                   : projectActionModal.type === 'rename'
-                  ? 'Rename Project'
-                  : 'Delete Project'}
+                  ? t(language, 'renameProject')
+                  : t(language, 'deleteProject')}
               </h3>
               <button
+                type="button"
                 onClick={() => setProjectActionModal(null)}
-                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"
+                className="p-1 rounded-lg opacity-70 hover:opacity-100"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1091,13 +1497,15 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
 
             <div className="p-4">
               {projectActionModal.type === 'delete' ? (
-                <p className="text-xs text-slate-300">
-                  Are you sure you want to delete this project and all its files? This action cannot be undone.
+                <p className="text-xs opacity-80 leading-relaxed">
+                  {language === 'ar'
+                    ? 'هل أنت متأكد من حذف هذا المشروع وجميع ملفاته؟ لا يمكن التراجع عن هذه الخطوة.'
+                    : 'Are you sure you want to delete this project and all its files? This action cannot be undone.'}
                 </p>
               ) : (
                 <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                    Project Name
+                  <label className="text-[11px] font-semibold opacity-70 uppercase tracking-wider">
+                    {language === 'ar' ? 'اسم المشروع' : 'Project Name'}
                   </label>
                   <input
                     type="text"
@@ -1114,21 +1522,31 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                         setProjectActionModal(null);
                       }
                     }}
-                    placeholder="e.g. My Portfolio"
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white outline-hidden focus:border-cyan-400"
+                    placeholder="My Portfolio"
+                    className={`w-full px-3 py-2 border rounded-lg text-sm outline-none focus:border-cyan-500 ${
+                      isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                    }`}
                   />
                 </div>
               )}
             </div>
 
-            <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center justify-end gap-2">
+            <div
+              className={`p-3 border-t flex items-center justify-end gap-2 ${
+                isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
+              }`}
+            >
               <button
+                type="button"
                 onClick={() => setProjectActionModal(null)}
-                className="px-3 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-slate-800 transition"
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium ${
+                  isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-200'
+                }`}
               >
-                Cancel
+                {t(language, 'cancel')}
               </button>
               <button
+                type="button"
                 onClick={() => {
                   if (projectActionModal.type === 'create') {
                     onCreateProject(modalInputValue);
@@ -1141,11 +1559,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                 }}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow transition ${
                   projectActionModal.type === 'delete'
-                    ? 'bg-red-600 hover:bg-red-500 text-white'
-                    : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold'
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                    : 'bg-sky-600 hover:bg-sky-500 text-white font-bold'
                 }`}
               >
-                {projectActionModal.type === 'delete' ? 'Delete' : 'Save'}
+                {projectActionModal.type === 'delete' ? t(language, 'delete') : t(language, 'save')}
               </button>
             </div>
           </div>

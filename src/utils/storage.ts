@@ -200,11 +200,24 @@ export const INITIAL_FILES: ProjectFile[] = [
 
 export const DEFAULT_SETTINGS: EditorSettings = {
   theme: 'dark',
+  language: 'en',
   fontSize: 14,
+  fontFamily: 'system-mono',
+  tabSize: 2,
+  lineNumbers: true,
   autoCloseBrackets: true,
   autoCloseTags: true,
   wordWrap: true,
+  autosaveDelay: 500,
+  formatOnSave: false,
+  autocompleteEnabled: true,
+  autocompleteAutoShow: true,
+  autocompleteMaxItems: 50,
+  showAccessoryBar: true,
   showShortcutsBar: true,
+  aiEnabled: false,
+  aiApiKey: '',
+  aiModel: 'gemini-4-hydrogen',
 };
 
 export function loadFilesFromStorage(): ProjectFile[] {

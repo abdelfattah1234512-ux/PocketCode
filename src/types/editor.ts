@@ -22,14 +22,102 @@ export interface Project {
   updatedAt: number;
 }
 
+export type ThemePreference = 'dark' | 'light' | 'system';
+export type FontFamilyOption = 'system-mono' | 'jetbrains' | 'fira';
+export type UILanguage = 'en' | 'ar';
+export type AiModelOption = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
+
 export interface EditorSettings {
-  theme: 'dark' | 'light';
+  theme: ThemePreference;
+  language: UILanguage;
   fontSize: number; // e.g. 14, 16
+  fontFamily: FontFamilyOption;
+  tabSize: 2 | 4;
+  lineNumbers: boolean;
   autoCloseBrackets: boolean;
   autoCloseTags: boolean;
   wordWrap: boolean;
+  autosaveDelay: number; // ms e.g. 500
+  formatOnSave: boolean;
+  autocompleteEnabled: boolean;
+  autocompleteAutoShow: boolean;
+  autocompleteMaxItems: number;
+  showAccessoryBar: boolean;
   showShortcutsBar?: boolean;
   explorerWidth?: number; // width in px for desktop/tablet
+  aiEnabled?: boolean;
+  aiApiKey?: string;
+  aiModel?: AiModelOption;
+}
+
+export type ExerciseTopic =
+  | 'html-basics'
+  | 'css-basics'
+  | 'flexbox'
+  | 'grid'
+  | 'js-basics'
+  | 'dom';
+
+export interface ExerciseCheck {
+  label: string;
+  explanation?: string;
+  test: (doc: Document, win: Window) => boolean;
+}
+
+export interface LearningExercise {
+  id: string;
+  topic: ExerciseTopic;
+  order: number;
+  title: string;
+  instructions: string;
+  hint: string;
+  starter: {
+    html: string;
+    css: string;
+    js: string;
+  };
+  checks: ExerciseCheck[];
+}
+
+export interface ExerciseCheckResult {
+  label: string;
+  passed: boolean;
+  explanation?: string;
+}
+
+export interface LearningProgress {
+  stars: number;
+  completedIds: string[];
+  currentExerciseId: string | null;
+  sandboxCodeByExercise: Record<string, { html: string; css: string; js: string }>;
+}
+
+export function resolveEffectiveTheme(
+  theme: ThemePreference,
+  systemDark?: boolean
+): 'dark' | 'light' {
+  if (theme === 'system') {
+    if (typeof systemDark === 'boolean') {
+      return systemDark ? 'dark' : 'light';
+    }
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    return 'dark';
+  }
+  return theme;
+}
+
+export function getFontFamilyStack(fontFamily: FontFamilyOption): string {
+  switch (fontFamily) {
+    case 'jetbrains':
+      return "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+    case 'fira':
+      return "'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+    case 'system-mono':
+    default:
+      return "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace";
+  }
 }
 
 export const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'ico', 'avif', 'bmp']);

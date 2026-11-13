@@ -1,8 +1,8 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
-import {VitePWA} from 'vite-plugin-pwa';
+import { defineConfig } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
@@ -10,18 +10,34 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
+        registerType: 'prompt',
+        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg', 'preview-sw-handler.js'],
         manifest: {
           id: '/',
-          name: 'PocketCode - Mobile Code Editor',
+          name: 'PocketCode - Offline Web IDE',
           short_name: 'PocketCode',
-          description: 'Fast, offline-first mobile code editor with smart autocomplete, syntax highlighting, and live preview.',
-          theme_color: '#1e1e1e',
-          background_color: '#1e1e1e',
+          description: 'Fast, offline-first mobile, tablet, and desktop code editor with smart autocomplete, live preview, and interactive lessons.',
+          theme_color: '#0f172a',
+          background_color: '#0f172a',
           display: 'standalone',
           start_url: '/',
           scope: '/',
+          file_handlers: [
+            {
+              action: '/',
+              accept: {
+                'text/html': ['.html', '.htm'],
+                'text/css': ['.css'],
+                'application/javascript': ['.js', '.jsx', '.ts', '.tsx', '.mjs'],
+                'application/json': ['.json'],
+                'text/plain': ['.txt', '.md'],
+                'image/svg+xml': ['.svg'],
+                'image/png': ['.png'],
+                'image/jpeg': ['.jpg', '.jpeg'],
+                'image/webp': ['.webp'],
+              },
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -45,6 +61,9 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          importScripts: ['/preview-sw-handler.js'],
+          navigateFallbackDenylist: [/^\/__preview__\//],
         },
         devOptions: {
           enabled: false,

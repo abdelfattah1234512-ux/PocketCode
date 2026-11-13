@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Play,
   Search,
@@ -11,17 +11,18 @@ import {
   XCircle,
   CheckCircle2,
   WrapText,
-  Undo2,
-  Redo2,
-  MessageSquareCode,
-  ArrowRightToLine,
-  ArrowLeftToLine,
   Columns,
-  Sparkles,
-  Maximize2,
   FolderUp,
   ExternalLink,
+  Command,
+  Sliders,
+  Wand2,
+  FileSearch,
+  Globe,
+  Sparkles,
 } from 'lucide-react';
+import { UILanguage } from '../types/editor';
+import { t } from '../utils/i18n';
 
 interface HeaderProps {
   onToggleExplorer: () => void;
@@ -29,32 +30,30 @@ interface HeaderProps {
   onOpenPreview: () => void;
   onToggleFind: () => void;
   isFindOpen: boolean;
+  onOpenProjectSearch: () => void;
+  onOpenCommandPalette: () => void;
+  onOpenQuickOpen: () => void;
+  onOpenSettings: () => void;
+  onFormatDocument: () => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
+  language: UILanguage;
+  onToggleLanguage: () => void;
   fontSize: number;
   onChangeFontSize: (delta: number) => void;
   onOpenGuide: () => void;
   onExportProject: () => void;
-  onResetProject: () => void;
-  isOnline: boolean;
+  onRequestResetProject: () => void;
   errorCount: number;
   onOpenErrorFinder: () => void;
   wordWrap: boolean;
   onToggleWordWrap: () => void;
-  // Shortcut keys callbacks placed in navbar
-  onInsertText: (text: string, cursorOffsetDelta?: number) => void;
-  onTab: () => void;
-  onUndo: () => void;
-  onRedo: () => void;
-  onToggleComment: () => void;
-  onIndent: () => void;
-  onOutdent: () => void;
-  // Side panel toggles
   showLivePreview: boolean;
   onToggleLivePreview: () => void;
-  showLeftSuggestions: boolean;
-  onToggleLeftSuggestions: () => void;
   onOpenImportExport: () => void;
+  onOpenLiveChrome: () => void;
+  aiEnabled?: boolean;
+  onOpenAiAssistant?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -63,86 +62,69 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenPreview,
   onToggleFind,
   isFindOpen,
+  onOpenProjectSearch,
+  onOpenCommandPalette,
+  onOpenQuickOpen,
+  onOpenSettings,
+  onFormatDocument,
   theme,
   onToggleTheme,
+  language,
+  onToggleLanguage,
   fontSize,
   onChangeFontSize,
   onOpenGuide,
   onExportProject,
-  onResetProject,
-  isOnline,
+  onRequestResetProject,
   errorCount,
   onOpenErrorFinder,
   wordWrap,
   onToggleWordWrap,
-  onInsertText,
-  onTab,
-  onUndo,
-  onRedo,
-  onToggleComment,
-  onIndent,
-  onOutdent,
   showLivePreview,
   onToggleLivePreview,
-  showLeftSuggestions,
-  onToggleLeftSuggestions,
   onOpenImportExport,
+  onOpenLiveChrome,
+  aiEnabled,
+  onOpenAiAssistant,
 }) => {
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
   const isDark = theme === 'dark';
 
-  const quickKeys = [
-    { label: '<', insert: '<' },
-    { label: '>', insert: '>' },
-    { label: '/', insert: '/' },
-    { label: '{', insert: '{}', delta: -1 },
-    { label: '}', insert: '}' },
-    { label: '(', insert: '()', delta: -1 },
-    { label: ')', insert: ')' },
-    { label: '[', insert: '[]', delta: -1 },
-    { label: ']', insert: ']' },
-    { label: '"', insert: '""', delta: -1 },
-    { label: "'", insert: "''", delta: -1 },
-    { label: '=', insert: '=' },
-    { label: ';', insert: ';' },
-    { label: ':', insert: ':' },
-    { label: '!', insert: '!' },
-    { label: '$', insert: '$' },
-    { label: '.', insert: '.' },
-    { label: '#', insert: '#' },
-    { label: '-', insert: '-' },
-  ];
-
-  const handleKeyClick = (insert: string, delta?: number) => {
-    if (typeof window !== 'undefined' && 'vibrate' in navigator) {
-      try {
-        navigator.vibrate(10);
-      } catch {
-        // Ignore
+  useEffect(() => {
+    const close = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setShowMoreMenu(false);
       }
-    }
-    onInsertText(insert, delta);
-  };
+    };
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, []);
 
   return (
     <header
-      className={`h-12 px-2 flex items-center justify-between border-b select-none z-20 shrink-0 gap-2 ${
-        isDark ? 'bg-neutral-900 border-neutral-800 text-white' : 'bg-neutral-100 border-neutral-200 text-neutral-900'
+      className={`h-12 px-2.5 flex items-center justify-between border-b select-none z-20 shrink-0 gap-2 ${
+        isDark
+          ? 'bg-neutral-900 border-neutral-800 text-white'
+          : 'bg-white border-slate-200 text-slate-900 shadow-2xs'
       }`}
     >
       {/* Brand & Explorer Toggle */}
       <div className="flex items-center gap-1.5 shrink-0">
         <button
+          type="button"
           onClick={onToggleExplorer}
-          className={`h-7 px-2 rounded-md flex items-center gap-1.5 text-xs font-semibold border transition active:scale-95 ${
+          className={`min-h-[34px] h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold border transition active:scale-95 ${
             showExplorer
-              ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+              ? isDark
+                ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+                : 'bg-sky-100 border-sky-400 text-sky-900'
               : isDark
               ? 'bg-neutral-800 border-neutral-700 text-neutral-300 hover:text-white'
-              : 'bg-white border-neutral-300 text-neutral-700 hover:text-black'
+              : 'bg-slate-100 border-slate-300 text-slate-700 hover:text-black'
           }`}
-          title={showExplorer ? 'Hide Explorer (Files)' : 'Show Explorer (Files)'}
-          aria-label="Toggle file explorer"
+          title={t(language, 'toggleExplorer')}
+          aria-label={t(language, 'toggleExplorer')}
         >
           <div className="w-4 h-4 rounded bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center text-white font-bold text-[8px] shadow-xs">
             &lt;/&gt;
@@ -151,169 +133,90 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
       </div>
 
-      {/* Center Navbar: Quick Shortcut Keys Strip (Undo, Redo, Tab, Comment, Symbols) */}
-      <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-        {/* Undo */}
+      {/* Center Quick Open / Command Launcher */}
+      <div className="flex-1 min-w-0 flex items-center justify-center">
         <button
-          onClick={onUndo}
-          className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 border transition active:scale-95 ${
+          type="button"
+          onClick={onOpenQuickOpen}
+          className={`w-full max-w-md h-8 px-3 rounded-lg border flex items-center justify-between gap-2 text-xs transition ${
             isDark
-              ? 'bg-neutral-800/90 border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-700'
-              : 'bg-white border-neutral-200 text-neutral-700 hover:text-black hover:bg-neutral-50 shadow-2xs'
+              ? 'bg-neutral-950/70 border-neutral-800 text-neutral-400 hover:border-neutral-600 hover:text-neutral-200'
+              : 'bg-slate-50 border-slate-300 text-slate-600 hover:border-slate-400 hover:text-slate-900'
           }`}
-          title="Undo"
-          aria-label="Undo edit"
+          title={t(language, 'quickOpenPlaceholder')}
+          aria-label={t(language, 'quickOpen')}
         >
-          <Undo2 className="w-3.5 h-3.5" />
-        </button>
-
-        {/* Redo */}
-        <button
-          onClick={onRedo}
-          className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 border transition active:scale-95 ${
-            isDark
-              ? 'bg-neutral-800/90 border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-700'
-              : 'bg-white border-neutral-200 text-neutral-700 hover:text-black hover:bg-neutral-50 shadow-2xs'
-          }`}
-          title="Redo"
-          aria-label="Redo edit"
-        >
-          <Redo2 className="w-3.5 h-3.5" />
-        </button>
-
-        {/* Tab Key */}
-        <button
-          onClick={onTab}
-          className={`h-7 px-2 rounded-md flex items-center justify-center shrink-0 border font-mono text-[11px] font-bold transition active:scale-95 ${
-            isDark
-              ? 'bg-sky-500/20 border-sky-500/40 text-sky-300 hover:bg-sky-500/30'
-              : 'bg-sky-100 border-sky-300 text-sky-800 hover:bg-sky-200'
-          }`}
-          title="Tab / Next Placeholder"
-          aria-label="Tab key"
-        >
-          Tab ⇥
-        </button>
-
-        {/* Comment */}
-        <button
-          onClick={onToggleComment}
-          className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 border transition active:scale-95 ${
-            isDark
-              ? 'bg-neutral-800/90 border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-700'
-              : 'bg-white border-neutral-200 text-neutral-700 hover:text-black hover:bg-neutral-50 shadow-2xs'
-          }`}
-          title="Toggle Comment (//)"
-          aria-label="Toggle comment"
-        >
-          <MessageSquareCode className="w-3.5 h-3.5" />
-        </button>
-
-        {/* Outdent & Indent */}
-        <button
-          onClick={onOutdent}
-          className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 border transition active:scale-95 ${
-            isDark
-              ? 'bg-neutral-800/90 border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-700'
-              : 'bg-white border-neutral-200 text-neutral-700 hover:text-black hover:bg-neutral-50 shadow-2xs'
-          }`}
-          title="Outdent"
-          aria-label="Outdent line"
-        >
-          <ArrowLeftToLine className="w-3 h-3" />
-        </button>
-        <button
-          onClick={onIndent}
-          className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 border transition active:scale-95 ${
-            isDark
-              ? 'bg-neutral-800/90 border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-700'
-              : 'bg-white border-neutral-200 text-neutral-700 hover:text-black hover:bg-neutral-50 shadow-2xs'
-          }`}
-          title="Indent"
-          aria-label="Indent line"
-        >
-          <ArrowRightToLine className="w-3 h-3" />
-        </button>
-
-        <div className={`w-[1px] h-5 mx-0.5 shrink-0 ${isDark ? 'bg-neutral-800' : 'bg-neutral-300'}`} />
-
-        {/* Symbol Keys */}
-        {quickKeys.map((item) => (
-          <button
-            key={item.label}
-            onClick={() => handleKeyClick(item.insert, item.delta)}
-            className={`min-w-[28px] h-7 px-1.5 rounded-md flex items-center justify-center shrink-0 border font-mono text-xs font-semibold transition active:scale-95 ${
-              isDark
-                ? 'bg-neutral-800/80 border-neutral-700 text-neutral-200 hover:bg-neutral-700 hover:text-white'
-                : 'bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-100 hover:text-black shadow-2xs'
+          <span className="flex items-center gap-2 truncate">
+            <Search className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+            <span className="truncate">{t(language, 'quickOpenPlaceholder')}</span>
+          </span>
+          <kbd
+            className={`hidden md:inline-block px-1.5 py-0.5 rounded text-[10px] font-mono border shrink-0 ${
+              isDark ? 'bg-neutral-900 border-neutral-700 text-neutral-400' : 'bg-white border-slate-300 text-slate-600'
             }`}
-            aria-label={`Insert ${item.label}`}
           >
-            {item.label}
-          </button>
-        ))}
+            Ctrl+P
+          </kbd>
+        </button>
       </div>
 
       {/* Right Action Buttons */}
       <div className="flex items-center gap-1 shrink-0">
-        {/* Toggle Left Suggestions Panel */}
-        <button
-          onClick={onToggleLeftSuggestions}
-          className={`h-7 px-1.5 rounded-md flex items-center gap-1 text-xs transition active:scale-95 shrink-0 ${
-            showLeftSuggestions
-              ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40'
-              : isDark
-              ? 'text-neutral-400 hover:text-white hover:bg-neutral-800'
-              : 'text-neutral-600 hover:text-black hover:bg-neutral-200'
-          }`}
-          title={showLeftSuggestions ? 'Hide Left Suggestions Box' : 'Show Left Suggestions Box'}
-          aria-label="Toggle suggestions column"
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-        </button>
+        {aiEnabled && onOpenAiAssistant && (
+          <button
+            type="button"
+            onClick={onOpenAiAssistant}
+            className="h-7 px-2 rounded-md bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-400 font-semibold text-xs flex items-center gap-1 shrink-0 transition"
+            title={t(language, 'aiAssistant')}
+            aria-label={t(language, 'aiAssistant')}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">AI</span>
+          </button>
+        )}
 
-        {/* Toggle Side Live Preview Panel (The Right Box) */}
         <button
+          type="button"
           onClick={onToggleLivePreview}
           className={`h-7 px-2 rounded-md flex items-center gap-1 text-xs font-semibold transition active:scale-95 shrink-0 ${
             showLivePreview
               ? 'bg-emerald-600 text-white shadow-xs'
               : isDark
               ? 'text-neutral-300 bg-neutral-800 hover:text-white hover:bg-neutral-700 border border-neutral-700'
-              : 'text-neutral-700 bg-neutral-200 hover:text-black hover:bg-neutral-300 border border-neutral-300'
+              : 'text-slate-700 bg-slate-100 hover:text-black hover:bg-slate-200 border border-slate-300'
           }`}
-          title={showLivePreview ? 'Hide Side Live Preview' : 'Show Side Live Preview'}
-          aria-label="Toggle side live preview"
+          title={t(language, 'sideLivePreview')}
+          aria-label={t(language, 'sideLivePreview')}
         >
           <Columns className="w-3 h-3" />
-          <span className="hidden sm:inline">Live</span>
+          <span className="hidden sm:inline">{t(language, 'live')}</span>
         </button>
 
-        {/* Fullscreen Preview Button */}
         <button
+          type="button"
           onClick={onOpenPreview}
           className="h-7 px-2 rounded-md bg-emerald-700 hover:bg-emerald-600 active:scale-95 text-white font-semibold text-xs flex items-center gap-1 shadow-xs transition touch-manipulation shrink-0"
-          title="Open Fullscreen Preview Modal"
-          aria-label="Full preview"
+          title={t(language, 'full')}
+          aria-label={t(language, 'full')}
         >
           <Play className="w-3 h-3 fill-current" />
-          <span className="hidden md:inline">Full</span>
+          <span className="hidden md:inline">{t(language, 'full')}</span>
         </button>
 
-        {/* Error Finder Indicator Button */}
         <button
+          type="button"
           onClick={onOpenErrorFinder}
           className={`h-7 px-1.5 rounded-md flex items-center gap-1 font-mono text-xs transition active:scale-95 shrink-0 ${
             errorCount > 0
-              ? 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/50 animate-pulse'
-              : 'text-emerald-400 hover:bg-emerald-500/10'
+              ? 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-500 border border-rose-500/40'
+              : 'text-emerald-500 hover:bg-emerald-500/10'
           }`}
-          title={errorCount > 0 ? `${errorCount} code errors found - click to inspect` : 'No syntax errors'}
-          aria-label={errorCount > 0 ? `${errorCount} code errors` : 'No errors'}
+          title={t(language, 'problemsLinter')}
+          aria-label={t(language, 'problemsLinter')}
         >
           {errorCount > 0 ? (
             <>
-              <XCircle className="w-3.5 h-3.5 text-rose-400" />
+              <XCircle className="w-3.5 h-3.5 text-rose-500" />
               <span className="font-bold text-[11px]">{errorCount}</span>
             </>
           ) : (
@@ -321,83 +224,75 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </button>
 
-        {/* Find & Replace */}
         <button
-          onClick={onToggleFind}
-          className={`w-7 h-7 rounded-md flex items-center justify-center transition shrink-0 ${
-            isFindOpen
-              ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
-              : isDark
+          type="button"
+          onClick={onToggleLanguage}
+          className={`hidden sm:flex h-7 px-2 rounded-md items-center gap-1 text-[11px] font-bold transition shrink-0 ${
+            isDark
               ? 'text-neutral-300 hover:text-white hover:bg-neutral-800'
-              : 'text-neutral-700 hover:text-black hover:bg-neutral-200'
+              : 'text-slate-700 hover:text-black hover:bg-slate-100'
           }`}
-          title="Find & Replace"
-          aria-label="Find and replace"
+          title={t(language, 'languageLabel')}
+          aria-label={t(language, 'languageLabel')}
         >
-          <Search className="w-3.5 h-3.5" />
+          <Globe className="w-3.5 h-3.5 text-sky-500" />
+          <span>{language === 'ar' ? 'EN' : 'AR'}</span>
         </button>
 
-        {/* Word Wrap Toggle */}
         <button
-          onClick={onToggleWordWrap}
-          className={`w-7 h-7 rounded-md flex items-center justify-center transition shrink-0 ${
-            wordWrap
-              ? 'text-sky-400 bg-sky-500/15 border border-sky-500/30'
-              : isDark
-              ? 'text-neutral-400 hover:text-white hover:bg-neutral-800'
-              : 'text-neutral-500 hover:text-black hover:bg-neutral-200'
+          type="button"
+          onClick={onOpenCommandPalette}
+          className={`hidden md:flex w-7 h-7 rounded-md items-center justify-center transition shrink-0 ${
+            isDark
+              ? 'text-neutral-300 hover:text-white hover:bg-neutral-800'
+              : 'text-slate-700 hover:text-black hover:bg-slate-100'
           }`}
-          title={wordWrap ? 'Word Wrap: ON' : 'Word Wrap: OFF'}
-          aria-label={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}
+          title={t(language, 'commandPalette')}
+          aria-label={t(language, 'commandPalette')}
         >
-          <WrapText className="w-3.5 h-3.5" />
+          <Command className="w-3.5 h-3.5" />
         </button>
 
-        {/* Font Size - and + */}
-        <div
-          className={`hidden sm:flex items-center rounded-md border text-xs font-mono px-0.5 h-7 shrink-0 ${
-            isDark ? 'bg-neutral-800 border-neutral-700' : 'bg-white border-neutral-300'
-          }`}
-        >
-          <button
-            onClick={() => onChangeFontSize(-1)}
-            disabled={fontSize <= 11}
-            className="px-1 text-neutral-400 hover:text-white disabled:opacity-30 text-[11px]"
-            title="Decrease font size"
-            aria-label="Decrease font size"
-          >
-            -
-          </button>
-          <span className="px-0.5 text-[10px] font-semibold text-neutral-300">{fontSize}</span>
-          <button
-            onClick={() => onChangeFontSize(1)}
-            disabled={fontSize >= 22}
-            className="px-1 text-neutral-400 hover:text-white disabled:opacity-30 text-[11px]"
-            title="Increase font size"
-            aria-label="Increase font size"
-          >
-            +
-          </button>
-        </div>
-
-        {/* Theme Toggle */}
         <button
-          onClick={onToggleTheme}
-          className={`w-7 h-7 rounded-md flex items-center justify-center transition shrink-0 ${
-            isDark ? 'text-neutral-300 hover:text-amber-300 hover:bg-neutral-800' : 'text-neutral-700 hover:text-neutral-950 hover:bg-neutral-200'
+          type="button"
+          onClick={onFormatDocument}
+          className={`hidden lg:flex w-7 h-7 rounded-md items-center justify-center transition shrink-0 ${
+            isDark
+              ? 'text-neutral-300 hover:text-white hover:bg-neutral-800'
+              : 'text-slate-700 hover:text-black hover:bg-slate-100'
           }`}
-          title={isDark ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
-          aria-label="Toggle theme"
+          title={t(language, 'formatDocument')}
+          aria-label={t(language, 'formatDocument')}
         >
-          {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          <Wand2 className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className={`hidden sm:flex w-7 h-7 rounded-md items-center justify-center transition shrink-0 ${
+            isDark
+              ? 'text-neutral-300 hover:text-white hover:bg-neutral-800'
+              : 'text-slate-700 hover:text-black hover:bg-slate-100'
+          }`}
+          title={t(language, 'editorSettings')}
+          aria-label={t(language, 'editorSettings')}
+        >
+          <Sliders className="w-3.5 h-3.5" />
         </button>
 
         {/* More Actions Menu */}
-        <div className="relative shrink-0">
+        <div ref={menuContainerRef} className="relative shrink-0">
           <button
-            onClick={() => setShowMoreMenu(!showMoreMenu)}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowMoreMenu(!showMoreMenu);
+            }}
             className={`w-7 h-7 rounded-md flex items-center justify-center transition ${
-              isDark ? 'text-neutral-300 hover:text-white hover:bg-neutral-800' : 'text-neutral-700 hover:text-black hover:bg-neutral-200'
+              isDark
+                ? 'text-neutral-300 hover:text-white hover:bg-neutral-800'
+                : 'text-slate-700 hover:text-black hover:bg-slate-100'
             }`}
             aria-label="More options"
           >
@@ -406,124 +301,225 @@ export const Header: React.FC<HeaderProps> = ({
 
           {showMoreMenu && (
             <div
-              className={`absolute right-0 top-full mt-1 w-52 py-1.5 rounded-xl shadow-2xl border z-50 text-xs animate-in fade-in ${
-                isDark ? 'bg-neutral-900 border-neutral-700 text-neutral-200' : 'bg-white border-neutral-200 text-neutral-800'
+              className={`absolute end-0 top-full mt-1 w-64 py-1.5 rounded-xl shadow-2xl border z-50 text-xs max-h-[80vh] overflow-y-auto ${
+                isDark
+                  ? 'bg-neutral-900 border-neutral-700 text-neutral-200'
+                  : 'bg-white border-slate-200 text-slate-800'
               }`}
             >
               <button
+                type="button"
                 onClick={() => {
                   setShowMoreMenu(false);
-                  onToggleLivePreview();
+                  onOpenCommandPalette();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-400"
+                className="w-full px-3 py-2 text-start flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-500"
               >
                 <div className="flex items-center gap-2">
-                  <Columns className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Side Live Preview</span>
+                  <Command className="w-3.5 h-3.5 text-sky-500" />
+                  <span>{t(language, 'commandPalette')}</span>
                 </div>
-                <span className="text-[10px] text-neutral-400 font-mono">
-                  {showLivePreview ? 'SHOW' : 'HIDE'}
-                </span>
+                <span className="text-[10px] opacity-60 font-mono">F1</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setShowMoreMenu(false);
-                  onToggleLeftSuggestions();
+                  onOpenQuickOpen();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-400"
+                className="w-full px-3 py-2 text-start flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-500"
               >
                 <div className="flex items-center gap-2">
-                  <Sparkles className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Left Suggestions Box</span>
+                  <FileSearch className="w-3.5 h-3.5 text-cyan-500" />
+                  <span>{t(language, 'quickOpen')}</span>
                 </div>
-                <span className="text-[10px] text-neutral-400 font-mono">
-                  {showLeftSuggestions ? 'SHOW' : 'HIDE'}
-                </span>
+                <span className="text-[10px] opacity-60 font-mono">Ctrl+P</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setShowMoreMenu(false);
-                  onOpenErrorFinder();
+                  onOpenProjectSearch();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-400"
+                className="w-full px-3 py-2 text-start flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-500"
               >
                 <div className="flex items-center gap-2">
-                  <XCircle className="w-3.5 h-3.5 text-rose-400" />
-                  <span>Error Finder</span>
+                  <Search className="w-3.5 h-3.5 text-amber-500" />
+                  <span>{t(language, 'searchProject')}</span>
                 </div>
-                <span className={`text-[10px] px-1 rounded font-mono ${errorCount > 0 ? 'bg-rose-500/20 text-rose-300' : 'text-neutral-400'}`}>
-                  {errorCount > 0 ? `${errorCount} err` : 'clean'}
-                </span>
+                <span className="text-[10px] opacity-60 font-mono">Ctrl+Shift+F</span>
               </button>
               <button
+                type="button"
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  onToggleFind();
+                }}
+                className="w-full px-3 py-2 text-start flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-500"
+              >
+                <div className="flex items-center gap-2">
+                  <Search className="w-3.5 h-3.5 text-sky-500" />
+                  <span>{t(language, 'findReplace')}</span>
+                </div>
+                <span className="text-[10px] opacity-60 font-mono">Ctrl+F</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  onFormatDocument();
+                }}
+                className="w-full px-3 py-2 text-start flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-500"
+              >
+                <div className="flex items-center gap-2">
+                  <Wand2 className="w-3.5 h-3.5 text-indigo-500" />
+                  <span>{t(language, 'formatDocument')}</span>
+                </div>
+                <span className="text-[10px] opacity-60 font-mono">Shift+Alt+F</span>
+              </button>
+
+              <div className={`my-1 border-t ${isDark ? 'border-neutral-800' : 'border-slate-200'}`} />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  onOpenSettings();
+                }}
+                className="w-full px-3 py-2 text-start flex items-center gap-2 hover:bg-sky-500/10 hover:text-sky-500"
+              >
+                <Sliders className="w-3.5 h-3.5 text-sky-500" />
+                <span>{t(language, 'editorSettings')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  onToggleLanguage();
+                }}
+                className="w-full px-3 py-2 text-start flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-500"
+              >
+                <div className="flex items-center gap-2">
+                  <Globe className="w-3.5 h-3.5 text-sky-500" />
+                  <span>{t(language, 'languageLabel')}</span>
+                </div>
+                <span className="text-[10px] opacity-70 font-mono uppercase">{language}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  onToggleTheme();
+                }}
+                className="w-full px-3 py-2 text-start flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-500"
+              >
+                <div className="flex items-center gap-2">
+                  {isDark ? (
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-indigo-500" />
+                  )}
+                  <span>{t(language, 'themeLabel')}</span>
+                </div>
+                <span className="text-[10px] opacity-70 font-mono uppercase">{theme}</span>
+              </button>
+              <div className="w-full px-3 py-2 flex items-center justify-between">
+                <span className="opacity-75">{t(language, 'fontSize')}</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onChangeFontSize(-1)}
+                    disabled={fontSize <= 11}
+                    className={`w-6 h-6 rounded disabled:opacity-30 ${
+                      isDark ? 'bg-neutral-800 hover:bg-neutral-700 text-white' : 'bg-slate-200 hover:bg-slate-300 text-slate-900'
+                    }`}
+                  >
+                    -
+                  </button>
+                  <span className="font-mono w-5 text-center">{fontSize}</span>
+                  <button
+                    type="button"
+                    onClick={() => onChangeFontSize(1)}
+                    disabled={fontSize >= 22}
+                    className={`w-6 h-6 rounded disabled:opacity-30 ${
+                      isDark ? 'bg-neutral-800 hover:bg-neutral-700 text-white' : 'bg-slate-200 hover:bg-slate-300 text-slate-900'
+                    }`}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
                 onClick={() => {
                   setShowMoreMenu(false);
                   onToggleWordWrap();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-400"
+                className="w-full px-3 py-2 text-start flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-500"
               >
                 <div className="flex items-center gap-2">
-                  <WrapText className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Word Wrap</span>
+                  <WrapText className="w-3.5 h-3.5 text-sky-500" />
+                  <span>{t(language, 'wordWrap')}</span>
                 </div>
-                <span className="text-[10px] text-neutral-400 font-mono">
-                  {wordWrap ? 'ON' : 'OFF'}
-                </span>
+                <span className="text-[10px] opacity-70 font-mono">{wordWrap ? 'ON' : 'OFF'}</span>
               </button>
+
+              <div className={`my-1 border-t ${isDark ? 'border-neutral-800' : 'border-slate-200'}`} />
+
               <button
+                type="button"
                 onClick={() => {
                   setShowMoreMenu(false);
                   onOpenImportExport();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-sky-500/10 hover:text-sky-400"
+                className="w-full px-3 py-2 text-start flex items-center gap-2 hover:bg-sky-500/10 hover:text-sky-500"
               >
-                <div className="flex items-center gap-2">
-                  <FolderUp className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Import / Export Files</span>
-                </div>
-                <span className="text-[10px] text-sky-400 font-mono">NEW</span>
+                <FolderUp className="w-3.5 h-3.5 text-sky-500" />
+                <span>{t(language, 'importExport')}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setShowMoreMenu(false);
-                  onOpenImportExport();
+                  onOpenLiveChrome();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-sky-500/10 hover:text-sky-400"
+                className="w-full px-3 py-2 text-start flex items-center gap-2 hover:bg-sky-500/10 hover:text-sky-500"
               >
-                <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Open in Chrome Browser</span>
+                <ExternalLink className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{t(language, 'openInChrome')}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setShowMoreMenu(false);
                   onOpenGuide();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-sky-500/10 hover:text-sky-400"
+                className="w-full px-3 py-2 text-start flex items-center gap-2 hover:bg-sky-500/10 hover:text-sky-500"
               >
-                <HelpCircle className="w-3.5 h-3.5 text-sky-400" />
-                <span>Help & Offline Guide</span>
+                <HelpCircle className="w-3.5 h-3.5 text-sky-500" />
+                <span>{t(language, 'helpGuide')}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setShowMoreMenu(false);
                   onExportProject();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-sky-500/10 hover:text-sky-400"
+                className="w-full px-3 py-2 text-start flex items-center gap-2 hover:bg-sky-500/10 hover:text-sky-500"
               >
-                <Download className="w-3.5 h-3.5 text-sky-400" />
-                <span>Export / Save File</span>
+                <Download className="w-3.5 h-3.5 text-sky-500" />
+                <span>{t(language, 'exportZip')}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setShowMoreMenu(false);
-                  if (confirm('Reset to initial starter project files? Unsaved edits will be replaced.')) {
-                    onResetProject();
-                  }
+                  onRequestResetProject();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-rose-500/10 hover:text-rose-400"
+                className="w-full px-3 py-2 text-start flex items-center gap-2 hover:bg-rose-500/10 text-amber-500 hover:text-rose-500"
               >
-                <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
-                <span>Reset Starter Files</span>
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{t(language, 'resetStarterFiles')}</span>
               </button>
             </div>
           )}

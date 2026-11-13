@@ -12,122 +12,117 @@ import {
   FilePlus,
   Atom,
   Globe,
+  FolderArchive,
+  Share2,
 } from 'lucide-react';
-import { ProjectFile, detectLanguageFromName } from '../types/editor';
-import { exportProjectToZip, importProjectFromZip } from '../utils/zipEngine';
+import { ProjectFile, UILanguage } from '../types/editor';
+import { buildVirtualPreviewDocument } from '../utils/previewRewriter';
+import { getLivePreviewUrl } from '../utils/previewBridge';
+import { t } from '../utils/i18n';
 
 interface ImportExportModalProps {
   isOpen: boolean;
   onClose: () => void;
+  projectId: string;
   files: ProjectFile[];
-  activeFile: ProjectFile;
-  onImportFiles: (imported: { name: string; content: string }[]) => void;
+  activeFile: ProjectFile | null;
+  projectName: string;
+  entryHtmlPath?: string;
+  onUploadFiles: (fileList: FileList, targetFolder?: string) => void;
+  onImportZipAsProject: (zipFile: File) => Promise<void>;
+  fsSupported: boolean;
+  linkedFolderName: string | null;
+  onOpenLocalFolder: () => void;
+  onPushToLocalFolder: () => void;
+  onOpenLiveChrome: () => void;
+  onShareHtml: () => void;
+  language: UILanguage;
   isDark: boolean;
 }
 
 export const ImportExportModal: React.FC<ImportExportModalProps> = ({
   isOpen,
   onClose,
+  projectId,
   files,
   activeFile,
-  onImportFiles,
+  projectName,
+  entryHtmlPath,
+  onUploadFiles,
+  onImportZipAsProject,
+  fsSupported,
+  linkedFolderName,
+  onOpenLocalFolder,
+  onPushToLocalFolder,
+  onOpenLiveChrome,
+  onShareHtml,
+  language,
   isDark,
 }) => {
   const [activeTab, setActiveTab] = useState<'import' | 'export'>('import');
   const [dragOver, setDragOver] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
+  const isAr = language === 'ar';
+  const liveUrl = getLivePreviewUrl(projectId, entryHtmlPath || 'index.html');
+
   const showStatus = (msg: string) => {
     setStatusMessage(msg);
-    setTimeout(() => setStatusMessage(null), 3000);
+    setTimeout(() => setStatusMessage(null), 3500);
   };
 
   // Process FileList from file input or drag-and-drop
   const processFiles = async (fileList: FileList) => {
-    const loaded: { name: string; content: string }[] = [];
-
-    for (let i = 0; i < fileList.length; i++) {
-      const file = fileList[i];
-      // Skip hidden files or heavy binaries
-      if (file.name.startsWith('.')) continue;
-
+    if (fileList.length === 1 && fileList[0].name.toLowerCase().endsWith('.zip')) {
+      setIsBusy(true);
       try {
-        const text = await file.text();
-        loaded.push({
-          name: file.name,
-          content: text,
-        });
-      } catch {
-        // Ignore unreadable binary files
+        await onImportZipAsProject(fileList[0]);
+        showStatus(isAr ? `تم استيراد "${fileList[0].name}" كمشروع جديد!` : `Imported "${fileList[0].name}" as a new project!`);
+      } catch (err) {
+        console.error(err);
+        showStatus(isAr ? 'فشل استيراد ملف ZIP.' : 'Failed to import ZIP archive.');
+      } finally {
+        setIsBusy(false);
       }
+      return;
     }
 
-    if (loaded.length > 0) {
-      onImportFiles(loaded);
-      showStatus(`Successfully imported ${loaded.length} file(s)!`);
-    } else {
-      showStatus('No readable text files found.');
+    onUploadFiles(fileList, '');
+    showStatus(isAr ? `تمت معالجة ${fileList.length} ملف(ات).` : `Processed ${fileList.length} selected file(s).`);
+  };
+
+  const handleZipSelect = async (file: File) => {
+    setIsBusy(true);
+    try {
+      await onImportZipAsProject(file);
+      showStatus(isAr ? `تم استيراد "${file.name}" كمشروع جديد!` : `Imported "${file.name}" as a new project!`);
+    } catch (err) {
+      console.error(err);
+      showStatus(isAr ? 'فشل استيراد ملف ZIP.' : 'Failed to import ZIP archive.');
+    } finally {
+      setIsBusy(false);
     }
   };
 
-  // Generate self-contained standalone HTML bundle for external Chrome browser
-  const generateStandaloneHtml = (): string => {
-    const htmlFile = files.find((f) => f.language === 'html') || files[0];
-    const cssFiles = files.filter((f) => f.language === 'css');
-    const jsFiles = files.filter((f) => f.language === 'js' || f.language === 'jsx');
-
-    let html: string = htmlFile && htmlFile.content ? htmlFile.content : '<!DOCTYPE html><html><body><h1>Project</h1></body></html>';
-
-    const combinedCss = cssFiles.map((f) => `/* ${f.name} */\n${f.content || ''}`).join('\n\n');
-    const combinedJs = jsFiles.map((f) => `// ${f.name}\n${f.content || ''}`).join('\n\n');
-
-    // Remove local references
-    for (const css of cssFiles) {
-      html = html.replace(new RegExp(`<link[^>]+href=["'](?:\\./)?${css.name}["'][^>]*>`, 'gi'), '');
-    }
-    for (const js of jsFiles) {
-      html = html.replace(new RegExp(`<script[^>]+src=["'](?:\\./)?${js.name}["'][^>]*>\\s*</script>`, 'gi'), '');
-    }
-
-    if (combinedCss) {
-      const styleTag = `<style id="inlined-styles">\n${combinedCss}\n</style>`;
-      html = html.includes('</head>') ? html.replace('</head>', `${styleTag}\n</head>`) : `${styleTag}\n${html}`;
-    }
-
-    if (combinedJs) {
-      const scriptTag = `<script id="inlined-scripts">\n${combinedJs}\n</script>`;
-      html = html.includes('</body>') ? html.replace('</body>', `${scriptTag}\n</body>`) : `${html}\n${scriptTag}`;
-    }
-
+  const generateStandaloneHtml = async (): Promise<string> => {
+    const { html } = await buildVirtualPreviewDocument({
+      files,
+      entryHtmlPath,
+      includeBridge: false,
+    });
     return html;
   };
 
-  // 1. Open index.html in External Chrome Browser / New Tab
-  const handleOpenInExternalBrowser = () => {
-    const standaloneHtml = generateStandaloneHtml();
-    const blob = new Blob([standaloneHtml], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-
-    // Create an explicit anchor and click to open in external tab / Chrome
-    const a = document.createElement('a');
-    a.href = url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-
-    showStatus('Opened index.html in external browser tab!');
-  };
-
-  // 2. Download Standalone index.html
-  const handleDownloadStandaloneHtml = () => {
-    const standaloneHtml = generateStandaloneHtml();
+  // Download Standalone index.html
+  const handleDownloadStandaloneHtml = async () => {
+    const standaloneHtml = await generateStandaloneHtml();
     const blob = new Blob([standaloneHtml], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -138,32 +133,42 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
 
-    showStatus('Downloaded index.html to device!');
+    showStatus(isAr ? 'تم تنزيل index.html على جهازك!' : 'Downloaded index.html to device!');
   };
 
-  // 3. Export Project as ZIP
+  // Export Project as ZIP (lazy-loaded fflate)
   const handleExportZip = async () => {
+    setIsBusy(true);
     try {
+      const { exportProjectToZip } = await import('../utils/zipEngine');
       const zipBlob = await exportProjectToZip(files);
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'pocketcode-project.zip';
+      const safeName = projectName.toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'pocketcode-project';
+      a.download = `${safeName}.zip`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
 
-      showStatus('Exported pocketcode-project.zip to Downloads!');
+      showStatus(isAr ? `تم تصدير ${safeName}.zip!` : `Exported ${safeName}.zip to Downloads!`);
     } catch (err) {
       console.error('Export zip failed:', err);
-      showStatus('Failed to generate ZIP');
+      showStatus(isAr ? 'فشل إنشاء ملف ZIP' : 'Failed to generate ZIP');
+    } finally {
+      setIsBusy(false);
     }
   };
 
-  // 4. Download Active File
+  // Download Active File
   const handleDownloadActiveFile = () => {
-    const blob = activeFile.blob || new Blob([activeFile.content || ''], { type: activeFile.mime || 'text/plain;charset=utf-8' });
+    if (!activeFile) return;
+    const blob =
+      activeFile.blob ||
+      new Blob([activeFile.content || ''], {
+        type: activeFile.mime || 'text/plain;charset=utf-8',
+      });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -173,98 +178,92 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
 
-    showStatus(`Downloaded ${activeFile.name}!`);
+    showStatus(isAr ? `تم تنزيل ${activeFile.name}!` : `Downloaded ${activeFile.name}!`);
   };
 
-  // 5. File System Access API (Sync to Local Folder if supported)
-  const handleSaveToDeviceFolder = async () => {
-    if ('showDirectoryPicker' in window) {
-      try {
-        const dirHandle = await (window as unknown as { showDirectoryPicker: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker();
-        let savedCount = 0;
-        for (const file of files) {
-          const fileHandle = await dirHandle.getFileHandle(file.name, { create: true });
-          const writable = await fileHandle.createWritable();
-          if (file.blob) {
-            await writable.write(file.blob);
-          } else {
-            await writable.write(file.content || '');
-          }
-          await writable.close();
-          savedCount++;
-        }
-        showStatus(`Saved all ${savedCount} files directly to selected device folder!`);
-      } catch (err: unknown) {
-        if ((err as Error).name !== 'AbortError') {
-          showStatus('Error saving to folder. Downloading ZIP instead.');
-          handleExportZip();
-        }
-      }
-    } else {
-      // Fallback for browsers without File System Access API
-      handleExportZip();
-    }
-  };
+  const visibleFileCount = files.filter((f) => f.name !== '.keep').length;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150">
       <div
         className={`w-full max-w-lg rounded-2xl shadow-2xl border flex flex-col max-h-[90vh] overflow-hidden ${
-          isDark ? 'bg-neutral-900 border-neutral-800 text-white' : 'bg-white border-neutral-200 text-neutral-900'
+          isDark ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
         }`}
       >
         {/* Header */}
         <div
           className={`flex items-center justify-between px-4 py-3 border-b shrink-0 ${
-            isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-neutral-50 border-neutral-200'
+            isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
           }`}
         >
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center">
+            <div className="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-500 flex items-center justify-center">
               <FolderUp className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="font-bold text-sm">Project Files & Memory Storage</h2>
-              <p className="text-[11px] text-neutral-400">Import files, React components, and export to external browser</p>
+              <h2 className="font-bold text-sm">
+                {t(language, 'importExport')}
+              </h2>
+              <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                {isAr
+                  ? 'استيراد ملفات أو مجلدات أو ZIP أو العرض الحي في Chrome'
+                  : 'Import files, local folders, ZIP projects, or launch live in Chrome'}
+              </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition"
+            aria-label={t(language, 'close')}
+            className={`p-1.5 rounded-lg transition ${
+              isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200'
+            }`}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex border-b border-neutral-800 shrink-0">
+        <div className={`flex border-b shrink-0 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
           <button
+            type="button"
             onClick={() => setActiveTab('import')}
             className={`flex-1 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition ${
               activeTab === 'import'
-                ? 'border-sky-500 text-sky-400 bg-sky-500/10'
-                : 'border-transparent text-neutral-400 hover:text-white'
+                ? 'border-sky-500 text-sky-500 bg-sky-500/10'
+                : isDark
+                ? 'border-transparent text-slate-400 hover:text-white'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
             <Upload className="w-3.5 h-3.5" />
-            Import Files & React (استيراد)
+            {isAr ? 'استيراد ملفات / مجلد / ZIP' : 'Import Files / Folder / ZIP'}
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('export')}
             className={`flex-1 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition ${
               activeTab === 'export'
-                ? 'border-sky-500 text-sky-400 bg-sky-500/10'
-                : 'border-transparent text-neutral-400 hover:text-white'
+                ? 'border-sky-500 text-sky-500 bg-sky-500/10'
+                : isDark
+                ? 'border-transparent text-slate-400 hover:text-white'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
             <Download className="w-3.5 h-3.5" />
-            Export & Open in Chrome (تصدير وعرض)
+            {isAr ? 'تصدير وتشغيل في Chrome' : 'Export & Chrome Live'}
           </button>
         </div>
 
         {/* Status Toast */}
         {statusMessage && (
-          <div className="mx-4 mt-3 py-2 px-3 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs flex items-center gap-2 animate-in fade-in">
+          <div
+            className={`mx-4 mt-3 py-2 px-3 rounded-lg border text-xs flex items-center gap-2 animate-in fade-in ${
+              isDark
+                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+            }`}
+          >
             <Check className="w-4 h-4 shrink-0" />
             <span>{statusMessage}</span>
           </div>
@@ -274,6 +273,43 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {activeTab === 'import' ? (
             <>
+              {/* 2-Way Real Device Folder Sync (Chrome / Android / Desktop) */}
+              {fsSupported && (
+                <div
+                  className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    isDark ? 'bg-indigo-950/30 border-indigo-500/30' : 'bg-indigo-50 border-indigo-200'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-indigo-500/20 text-indigo-500 flex items-center justify-center shrink-0">
+                      <HardDrive className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className={`text-xs font-bold ${isDark ? 'text-indigo-300' : 'text-indigo-900'}`}>
+                        {t(language, 'openDeviceFolder')}
+                      </h4>
+                      <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                        {linkedFolderName
+                          ? `${t(language, 'folderLinked')}: ${linkedFolderName}`
+                          : isAr
+                          ? 'افتح مجلد مشروع حقيقي من جهازك مع مزامنة التغييرات ثنائية الاتجاه.'
+                          : 'Open a real project folder from disk with automatic 2-way sync.'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenLocalFolder();
+                      onClose();
+                    }}
+                    className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shrink-0 transition"
+                  >
+                    {isAr ? 'اختيار مجلد' : 'Pick Folder'}
+                  </button>
+                </div>
+              )}
+
               {/* Drag and Drop Zone */}
               <div
                 onDragOver={(e) => {
@@ -288,37 +324,46 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
                     processFiles(e.dataTransfer.files);
                   }
                 }}
-                className={`p-6 border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center transition ${
+                className={`p-5 border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center transition ${
                   dragOver
                     ? 'border-sky-500 bg-sky-500/10'
                     : isDark
-                    ? 'border-neutral-700 bg-neutral-800/40 hover:border-neutral-600'
-                    : 'border-neutral-300 bg-neutral-50 hover:border-neutral-400'
+                    ? 'border-slate-700 bg-slate-800/40 hover:border-slate-600'
+                    : 'border-slate-300 bg-slate-50 hover:border-slate-400'
                 }`}
               >
-                <Upload className="w-8 h-8 text-sky-400 mb-2" />
-                <p className="text-xs font-bold mb-1">Drag & drop files or folders here</p>
-                <p className="text-[11px] text-neutral-400 mb-3">
-                  Supports HTML, CSS, JavaScript, React (.jsx, .tsx), and JSON
+                <Upload className="w-8 h-8 text-sky-500 mb-2" />
+                <p className="text-xs font-bold mb-1">
+                  {isAr ? 'اسحب وأفلت الملفات أو الصور أو مشروع .zip' : 'Drag & drop files, images, or a .zip project'}
+                </p>
+                <p className={`text-[11px] mb-3 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  {isAr
+                    ? 'يدعم HTML, CSS, JS, React (.jsx/.tsx), JSON, الصور وملفات .zip'
+                    : 'Supports HTML, CSS, JS, React (.jsx/.tsx), JSON, PNG, JPG, WebP, GIF, SVG, and .zip'}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  {/* Single / Multiple Files Input */}
+                  {/* Single / Multiple Files & Images Input */}
                   <input
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept=".html,.css,.js,.jsx,.tsx,.ts,.json,.svg,.txt"
+                    accept=".html,.css,.js,.jsx,.tsx,.ts,.json,.svg,.txt,.png,.jpg,.jpeg,.webp,.gif,.ico"
                     onChange={(e) => {
-                      if (e.target.files) processFiles(e.target.files);
+                      if (e.target.files && e.target.files.length > 0) {
+                        processFiles(e.target.files);
+                        e.target.value = '';
+                      }
                     }}
                     className="hidden"
                   />
                   <button
+                    type="button"
+                    disabled={isBusy}
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-neutral-950 font-bold text-xs flex items-center gap-1.5 transition active:scale-95 shadow-xs"
+                    className="px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition active:scale-95 shadow-xs disabled:opacity-50"
                   >
                     <FilePlus className="w-3.5 h-3.5" />
-                    Select File(s)
+                    {isAr ? 'اختيار ملفات / صور' : 'Select File(s) / Images'}
                   </button>
 
                   {/* Entire Folder Input */}
@@ -330,132 +375,261 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
                     directory=""
                     multiple
                     onChange={(e) => {
-                      if (e.target.files) processFiles(e.target.files);
+                      if (e.target.files && e.target.files.length > 0) {
+                        processFiles(e.target.files);
+                        e.target.value = '';
+                      }
                     }}
                     className="hidden"
                   />
                   <button
+                    type="button"
+                    disabled={isBusy}
                     onClick={() => folderInputRef.current?.click()}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition active:scale-95 border ${
+                    className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition active:scale-95 border disabled:opacity-50 ${
                       isDark
-                        ? 'bg-neutral-800 border-neutral-700 text-neutral-200 hover:bg-neutral-700'
-                        : 'bg-white border-neutral-300 text-neutral-800 hover:bg-neutral-100 shadow-2xs'
+                        ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                        : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100 shadow-2xs'
                     }`}
                   >
-                    <FolderUp className="w-3.5 h-3.5 text-amber-400" />
-                    Select Entire Folder
+                    <FolderUp className="w-3.5 h-3.5 text-amber-500" />
+                    {isAr ? 'استيراد مجلد' : 'Import Folder'}
                   </button>
                 </div>
               </div>
 
-              {/* React and Modern Framework Support Info Card */}
+              {/* Import ZIP as New Project */}
               <div
-                className={`p-3.5 rounded-xl border flex items-start gap-3 ${
-                  isDark ? 'bg-neutral-800/60 border-neutral-700/80' : 'bg-neutral-100 border-neutral-200'
+                className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                  isDark ? 'bg-slate-800/60 border-slate-700/80' : 'bg-slate-100 border-slate-200'
                 }`}
               >
-                <div className="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center shrink-0 mt-0.5">
+                <div className="flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-lg bg-cyan-500/20 text-cyan-500 flex items-center justify-center shrink-0">
+                    <FolderArchive className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className={`text-xs font-bold ${isDark ? 'text-cyan-300' : 'text-cyan-800'}`}>
+                      {isAr ? 'استيراد ZIP كمشروع جديد' : 'Import ZIP as New Project'}
+                    </h4>
+                    <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                      {isAr
+                        ? 'فك ضغط المجلدات الفرعية والصور في مشروع مستقل.'
+                        : 'Extracts nested folders and images cleanly into a new workspace project.'}
+                    </p>
+                  </div>
+                </div>
+                <input
+                  ref={zipInputRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      handleZipSelect(f);
+                      e.target.value = '';
+                    }
+                  }}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => zipInputRef.current?.click()}
+                  className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs shrink-0 transition disabled:opacity-50"
+                >
+                  {isAr ? 'اختيار .zip' : 'Choose .zip'}
+                </button>
+              </div>
+
+              {/* React Support Info Card */}
+              <div
+                className={`p-3.5 rounded-xl border flex items-start gap-3 ${
+                  isDark ? 'bg-slate-800/60 border-slate-700/80' : 'bg-slate-100 border-slate-200'
+                }`}
+              >
+                <div className="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-500 flex items-center justify-center shrink-0 mt-0.5">
                   <Atom className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-sky-400 mb-0.5">Full React & JSX/TSX Support</h4>
-                  <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    You can import existing React components (<code className="text-sky-300">.jsx</code>,{' '}
-                    <code className="text-sky-300">.tsx</code>), hooks, or any source code from this app. PocketCode
-                    provides full syntax highlighting, bracket matching, and React hook snippets.
+                  <h4 className={`text-xs font-bold mb-0.5 ${isDark ? 'text-sky-400' : 'text-sky-800'}`}>
+                    {isAr ? 'دعم ملفات React والصور الثنائية' : 'Full React & Binary Asset Support'}
+                  </h4>
+                  <p className={`text-[11px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                    {isAr
+                      ? 'تُحفظ الصور محلياً في IndexedDB وتُربط تلقائياً بالمعاينة، كما تدعم ملفات React (.jsx و .tsx) التلوين والإكمال التلقائي.'
+                      : 'Images are stored natively in IndexedDB and wired into the live preview. React (.jsx, .tsx) files include syntax highlighting and snippets.'}
                   </p>
                 </div>
               </div>
             </>
           ) : (
             <>
-              {/* Option 1: Open in External Chrome Browser / New Tab */}
+              {/* Option 1: Open Live URL in External Chrome Browser / New Tab */}
               <div
                 className={`p-3.5 rounded-xl border transition ${
-                  isDark ? 'bg-neutral-800/60 border-neutral-700/80' : 'bg-neutral-50 border-neutral-200'
+                  isDark ? 'bg-slate-800/60 border-slate-700/80' : 'bg-slate-50 border-slate-200'
                 }`}
               >
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-2">
-                    <Globe className="w-4 h-4 text-emerald-400" />
-                    <span className="text-xs font-bold">Open index.html in External Chrome</span>
+                    <Globe className="w-4 h-4 text-emerald-500" />
+                    <span className="text-xs font-bold">{t(language, 'openInChrome')}</span>
                   </div>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono">
-                    Chrome / Safari
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
+                      isDark ? 'bg-emerald-500/20 text-emerald-300' : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    Live SW URL
                   </span>
                 </div>
-                <p className="text-[11px] text-neutral-400 mb-3">
-                  Opens the compiled project with inlined CSS & JavaScript directly in a new browser tab in Google Chrome on your tablet or laptop.
+                <p className={`text-[11px] mb-2 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  {isAr
+                    ? 'يفتح رابطاً حياً من IndexedDB — عدّل الكود هنا ثم اعمل Refresh فقط في تبويب المتصفح الخارجي!'
+                    : 'Opens a live project URL backed by IndexedDB — edit here, then hit Refresh in Chrome to see updates immediately.'}
                 </p>
-                <button
-                  onClick={handleOpenInExternalBrowser}
-                  className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-98 shadow-xs"
+                <div
+                  dir="ltr"
+                  className={`mb-3 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono truncate ${
+                    isDark
+                      ? 'bg-slate-950 border-slate-800 text-emerald-300'
+                      : 'bg-white border-slate-300 text-emerald-800'
+                  }`}
                 >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  Launch in External Browser Tab
-                </button>
+                  {liveUrl}
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenLiveChrome}
+                    className="flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow-xs"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    {t(language, 'openInChrome')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onShareHtml}
+                    className={`py-2 px-3 rounded-lg border font-bold text-xs flex items-center justify-center gap-1.5 transition ${
+                      isDark
+                        ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                        : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                    }`}
+                    title={t(language, 'shareStandalone')}
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               {/* Option 2: Download ZIP Project */}
               <div
                 className={`p-3.5 rounded-xl border transition ${
-                  isDark ? 'bg-neutral-800/60 border-neutral-700/80' : 'bg-neutral-50 border-neutral-200'
+                  isDark ? 'bg-slate-800/60 border-slate-700/80' : 'bg-slate-50 border-slate-200'
                 }`}
               >
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-2">
-                    <Archive className="w-4 h-4 text-sky-400" />
-                    <span className="text-xs font-bold">Export Entire Project as ZIP</span>
+                    <Archive className="w-4 h-4 text-sky-500" />
+                    <span className="text-xs font-bold">{t(language, 'exportZip')}</span>
                   </div>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-mono">
-                    .zip (All {files.length} files)
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
+                      isDark ? 'bg-sky-500/20 text-sky-300' : 'bg-sky-100 text-sky-800'
+                    }`}
+                  >
+                    .zip ({visibleFileCount})
                   </span>
                 </div>
-                <p className="text-[11px] text-neutral-400 mb-3">
-                  Downloads a standard uncompressed ZIP containing all project files (HTML, CSS, JS, React) to your device Downloads folder.
+                <p className={`text-[11px] mb-3 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  {isAr
+                    ? 'تنزيل أرشيف ZIP يحافظ على جميع المجلدات الفرعية والصور.'
+                    : 'Downloads a ZIP archive preserving nested folders and binary images.'}
                 </p>
                 <button
+                  type="button"
+                  disabled={isBusy}
                   onClick={handleExportZip}
-                  className="w-full py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-98 shadow-xs"
+                  className="w-full py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow-xs disabled:opacity-50"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Download Project (.zip)
+                  {t(language, 'exportZip')}
                 </button>
               </div>
 
               {/* Option 3: Download Standalone HTML or Save to Folder */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
+                  type="button"
                   onClick={handleDownloadStandaloneHtml}
-                  className={`p-3 rounded-xl border text-left flex flex-col justify-between transition ${
-                    isDark ? 'bg-neutral-800/40 border-neutral-700 hover:bg-neutral-800' : 'bg-white border-neutral-200 hover:bg-neutral-100'
+                  className={`p-3 rounded-xl border text-start flex flex-col justify-between transition ${
+                    isDark ? 'bg-slate-800/40 border-slate-700 hover:bg-slate-800' : 'bg-white border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  <FileCode2 className="w-4 h-4 text-orange-400 mb-1.5" />
-                  <span className="text-xs font-bold mb-0.5">Standalone index.html</span>
-                  <span className="text-[10px] text-neutral-400">Complete bundle in one file</span>
+                  <FileCode2 className="w-4 h-4 text-orange-500 mb-1.5" />
+                  <span className="text-xs font-bold mb-0.5">
+                    {isAr ? 'ملف index.html مستقل' : 'Standalone index.html'}
+                  </span>
+                  <span className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                    {isAr ? 'حزمة كاملة في ملف واحد' : 'Complete bundle in one file'}
+                  </span>
                 </button>
 
                 <button
-                  onClick={handleSaveToDeviceFolder}
-                  className={`p-3 rounded-xl border text-left flex flex-col justify-between transition ${
-                    isDark ? 'bg-neutral-800/40 border-neutral-700 hover:bg-neutral-800' : 'bg-white border-neutral-200 hover:bg-neutral-100'
+                  type="button"
+                  onClick={() => {
+                    if (linkedFolderName) {
+                      onPushToLocalFolder();
+                      showStatus(isAr ? 'تمت كتابة جميع الملفات في المجلد!' : 'Wrote all files to linked folder!');
+                    } else if (fsSupported) {
+                      onOpenLocalFolder();
+                      onClose();
+                    } else {
+                      handleExportZip();
+                    }
+                  }}
+                  className={`p-3 rounded-xl border text-start flex flex-col justify-between transition ${
+                    isDark ? 'bg-slate-800/40 border-slate-700 hover:bg-slate-800' : 'bg-white border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  <HardDrive className="w-4 h-4 text-indigo-400 mb-1.5" />
-                  <span className="text-xs font-bold mb-0.5">Save to Local Folder</span>
-                  <span className="text-[10px] text-neutral-400">Direct disk folder sync</span>
+                  <HardDrive className="w-4 h-4 text-indigo-500 mb-1.5" />
+                  <span className="text-xs font-bold mb-0.5">
+                    {linkedFolderName
+                      ? t(language, 'syncToDisk')
+                      : isAr
+                      ? 'حفظ في مجلد الجهاز'
+                      : 'Save to Local Folder'}
+                  </span>
+                  <span className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                    {linkedFolderName
+                      ? linkedFolderName
+                      : fsSupported
+                      ? isAr
+                        ? 'مزامنة مباشرة مع القرص'
+                        : 'Direct nested folder sync'
+                      : isAr
+                      ? 'تصدير ZIP (المتصفح لا يدعم القرص)'
+                      : 'Falls back to ZIP export'}
+                  </span>
                 </button>
               </div>
 
               {/* Option 4: Download Active File */}
-              <button
-                onClick={handleDownloadActiveFile}
-                className="w-full py-2 px-3 rounded-lg border border-neutral-700 text-neutral-300 hover:text-white hover:bg-neutral-800 text-xs font-medium flex items-center justify-center gap-1.5 transition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Download Current File: {activeFile.name}
-              </button>
+              {activeFile && (
+                <button
+                  type="button"
+                  onClick={handleDownloadActiveFile}
+                  className={`w-full py-2 px-3 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                    isDark
+                      ? 'border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800'
+                      : 'border-slate-300 text-slate-700 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {isAr ? `تنزيل الملف الحالي: ${activeFile.name}` : `Download Current File: ${activeFile.name}`}
+                </button>
+              )}
             </>
           )}
         </div>
@@ -463,15 +637,20 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
         {/* Footer */}
         <div
           className={`px-4 py-2.5 border-t flex items-center justify-between text-xs shrink-0 ${
-            isDark ? 'bg-neutral-900 border-neutral-800 text-neutral-400' : 'bg-neutral-50 border-neutral-200 text-neutral-600'
+            isDark ? 'bg-slate-900 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600'
           }`}
         >
-          <span>Workspace has {files.length} active files</span>
+          <span>
+            {projectName} • {visibleFileCount} {isAr ? 'ملفات' : 'files'}
+          </span>
           <button
+            type="button"
             onClick={onClose}
-            className="px-3 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-white font-medium"
+            className={`px-3 py-1 rounded-lg font-medium transition ${
+              isDark ? 'bg-slate-800 hover:bg-slate-700 text-white' : 'bg-slate-200 hover:bg-slate-300 text-slate-900'
+            }`}
           >
-            Done
+            {t(language, 'done')}
           </button>
         </div>
       </div>

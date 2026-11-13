@@ -39,3 +39,41 @@ test('CSS validation detects unclosed braces and comments', () => {
   assert.equal(goodResult.isValid, true);
   assert.equal(goodResult.errors.length, 0);
 });
+
+test('CSS validation reports unknown property, duplicate property, and empty ruleset warnings', () => {
+  const css = '.a { colr: red; margin: 1px; margin: 2px; } .empty {}';
+  const res = validateCode(css, 'css');
+  assert.ok(res.errors.some((e) => e.ruleId === 'property-no-unknown'));
+  assert.ok(res.errors.some((e) => e.ruleId === 'declaration-no-duplicate'));
+  assert.ok(res.errors.some((e) => e.ruleId === 'no-empty-rule'));
+});
+
+test('JS validation reports semantic issues: no-undef, no-var, eqeqeq, no-dupe-keys, no-unreachable', () => {
+  const code = `
+    var count = 1;
+    const obj = { a: 1, a: 2 };
+    function demo(unusedParam) {
+      if (count == 2) {
+        return unknownVar;
+        const dead = 5;
+      }
+      return obj.a;
+    }
+    demo(count);
+  `;
+  const res = validateCode(code, 'js');
+  const rules = new Set(res.errors.map((e) => e.ruleId));
+  assert.ok(rules.has('no-var'));
+  assert.ok(rules.has('no-dupe-keys'));
+  assert.ok(rules.has('eqeqeq'));
+  assert.ok(rules.has('no-undef'));
+  assert.ok(rules.has('no-unreachable'));
+  assert.ok(rules.has('no-unused-vars'));
+});
+
+test('JSON validation detects malformed JSON', () => {
+  const res = validateCode('{ "name": "PocketCode", }', 'json');
+  assert.equal(res.isValid, false);
+  assert.ok(res.errors.length > 0);
+});
+

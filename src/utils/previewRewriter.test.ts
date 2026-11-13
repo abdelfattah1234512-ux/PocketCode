@@ -5,6 +5,9 @@ import {
   rewriteHtmlAssets,
   findReferencesToImage,
   setImageDataUrlCache,
+  buildVirtualPreviewDocument,
+  resolveHtmlNavigationTarget,
+  getHtmlEntryFiles,
 } from './previewRewriter';
 import { ProjectFile } from '../types/editor';
 
@@ -95,3 +98,49 @@ test('findReferencesToImage correctly locates references in HTML and CSS', () =>
   assert.ok(iconRefs.includes('index.html'));
   assert.strictEqual(iconRefs.includes('css/style.css'), false);
 });
+
+test('buildVirtualPreviewDocument inlines relative CSS, JS, and navigation script cleanly', async () => {
+  const multiFiles: ProjectFile[] = [
+    ...sampleFiles,
+    {
+      id: 'js-1',
+      path: 'js/app.js',
+      name: 'app.js',
+      kind: 'text',
+      language: 'js',
+      content: 'console.log("app loaded");',
+      size: 26,
+      updatedAt: 1000,
+    },
+    {
+      id: 'html-2',
+      path: 'pages/about.html',
+      name: 'about.html',
+      kind: 'text',
+      language: 'html',
+      content: '<!DOCTYPE html><html><head><link rel="stylesheet" href="../css/style.css"></head><body><script src="../js/app.js"></script><a href="../index.html">Home</a></body></html>',
+      size: 160,
+      updatedAt: 1000,
+    },
+  ];
+
+  const entries = getHtmlEntryFiles(multiFiles);
+  assert.equal(entries[0].path, 'index.html');
+  assert.equal(entries[1].path, 'pages/about.html');
+
+  const { html, activeEntryPath } = await buildVirtualPreviewDocument({
+    files: multiFiles,
+    entryHtmlPath: 'pages/about.html',
+    bridgeToken: 'tok-test',
+    includeBridge: true,
+  });
+
+  assert.equal(activeEntryPath, 'pages/about.html');
+  assert.ok(html.includes(FAKE_PNG_DATA));
+  assert.ok(html.includes('console.log("app loaded")'));
+  assert.ok(html.includes('"tok-test"'));
+
+  const navTarget = resolveHtmlNavigationTarget(multiFiles, '../index.html', 'pages/about.html');
+  assert.equal(navTarget?.path, 'index.html');
+});
+
