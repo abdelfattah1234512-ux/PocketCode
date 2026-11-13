@@ -4,7 +4,9 @@
  */
 
 import { ProjectFile, detectLanguageFromName } from '../types/editor';
-import { isImageFile, normalizePath, getBaseName } from './pathUtils';
+import { isImageFile, normalizePath, getBaseName, sanitizeFolderName } from './pathUtils';
+
+export const WORKSPACE_ROOT_HANDLE_KEY = '__workspace_root__';
 
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', '.next', '.cache', '.vscode']);
 const IGNORED_FILES = new Set(['.DS_Store', 'Thumbs.db']);
@@ -47,7 +49,7 @@ async function readDirectoryRecursive(
       const nextPrefix = prefix ? `${prefix}/${name}` : name;
       await readDirectoryRecursive(entry, nextPrefix, projectId, collected, depth + 1);
     } else if (entry.kind === 'file') {
-      if (IGNORED_FILES.has(name)) continue;
+      if (IGNORED_FILES.has(name) || name.startsWith('.')) continue;
       const fileObj: File = await entry.getFile();
       // Skip oversized binaries > 15MB to protect IDB memory
       if (fileObj.size > 15 * 1024 * 1024) continue;
@@ -226,3 +228,71 @@ export async function syncAllFilesToDirectory(
   }
   return count;
 }
+
+export async function pickWorkspaceRootDirectory(): Promise<{
+  folderName: string;
+  dirHandle: any;
+} | null> {
+  if (!isFileSystemAccessSupported()) {
+    throw new Error('File System Access API is not supported in this browser.');
+  }
+
+  let dirHandle: any;
+  try {
+    dirHandle = await (window as any).showDirectoryPicker({ mode: 'readwrite' });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') return null;
+    throw err;
+  }
+
+  return {
+    folderName: dirHandle.name || 'Device Storage',
+    dirHandle,
+  };
+}
+
+export async function saveBackupJsonToDirectory(
+  dirHandle: any,
+  filename: string,
+  payload: unknown
+): Promise<void> {
+  if (!dirHandle) return;
+  try {
+    if ((await dirHandle.queryPermission({ mode: 'readwrite' })) !== 'granted') {
+      return;
+    }
+    const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(JSON.stringify(payload, null, 2));
+    await writable.close();
+  } catch {
+    // Best-effort backup without interrupting user workflow
+  }
+}
+
+export async function createNamedProjectFolderAndSync(
+  rootHandle: any,
+  projectId: string,
+  projectName: string,
+  files: ProjectFile[]
+): Promise<{ folderName: string; dirHandle: any }> {
+  const ok = await verifyDirectoryPermission(rootHandle, true);
+  if (!ok) throw new Error('Folder write permission denied');
+
+  const safeFolderName = sanitizeFolderName(projectName);
+  const subHandle = await rootHandle.getDirectoryHandle(safeFolderName, { create: true });
+
+  await syncAllFilesToDirectory(subHandle, files);
+  await saveBackupJsonToDirectory(subHandle, '.pocketcode-project.json', {
+    projectId,
+    projectName,
+    folderName: safeFolderName,
+    updatedAt: Date.now(),
+  });
+
+  return {
+    folderName: safeFolderName,
+    dirHandle: subHandle,
+  };
+}
+

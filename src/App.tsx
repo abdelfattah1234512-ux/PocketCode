@@ -5,7 +5,6 @@
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Header } from './components/Header';
-import { PWAStatusBanner } from './components/PWAStatusBanner';
 import { ExplorerSidebar } from './components/ExplorerSidebar';
 import { FileTabs } from './components/FileTabs';
 import { CodeEditor, CodeEditorHandle } from './components/CodeEditor';
@@ -74,8 +73,12 @@ import {
   shareOrDownloadStandaloneHtml,
 } from './utils/previewBridge';
 import {
+  WORKSPACE_ROOT_HANDLE_KEY,
   isFileSystemAccessSupported,
   pickDirectoryAndImport,
+  pickWorkspaceRootDirectory,
+  createNamedProjectFolderAndSync,
+  saveBackupJsonToDirectory,
   pullFilesFromDirectory,
   writeFileToDirectory,
   createSubfolderOnDisk,
@@ -145,6 +148,8 @@ export default function App() {
   const fsSupported = useMemo(() => isFileSystemAccessSupported(), []);
   const [linkedFolderName, setLinkedFolderName] = useState<string | null>(null);
   const linkedDirHandleRef = useRef<any>(null);
+  const [workspaceRootName, setWorkspaceRootName] = useState<string | null>(null);
+  const workspaceRootHandleRef = useRef<any>(null);
 
   // PWA install & update state
   const { isInstallable, isInstalled, isIOS, install: triggerPwaInstall } = usePWAInstall();
@@ -213,10 +218,17 @@ export default function App() {
         setActiveFileId(indexHtml ? indexHtml.id : fileIds[0] || null);
         if (indexHtml) setEntryHtmlPath(indexHtml.path || indexHtml.name);
 
-        const folderRec = await getFolderHandle(data.activeProjectId);
+        const [folderRec, rootRec] = await Promise.all([
+          getFolderHandle(data.activeProjectId),
+          getFolderHandle(WORKSPACE_ROOT_HANDLE_KEY),
+        ]);
         if (folderRec) {
           linkedDirHandleRef.current = folderRec.handle;
           setLinkedFolderName(folderRec.folderName);
+        }
+        if (rootRec) {
+          workspaceRootHandleRef.current = rootRec.handle;
+          setWorkspaceRootName(rootRec.folderName);
         }
 
         setIsInitialized(true);
@@ -414,6 +426,13 @@ export default function App() {
             },
           };
           saveLearningProgress(updated).catch(() => {});
+          if (workspaceRootHandleRef.current) {
+            saveBackupJsonToDirectory(
+              workspaceRootHandleRef.current,
+              '.pocketcode-progress.json',
+              updated
+            );
+          }
           return updated;
         });
         setIsSaving(false);
@@ -697,6 +716,13 @@ export default function App() {
         };
         setLearnProgress(nextProg);
         await saveLearningProgress(nextProg);
+        if (workspaceRootHandleRef.current) {
+          saveBackupJsonToDirectory(
+            workspaceRootHandleRef.current,
+            '.pocketcode-progress.json',
+            nextProg
+          );
+        }
         showToast(language === 'ar' ? 'أحسنت! +1 نجمة ⭐' : 'Exercise Passed! +1 Star ⭐');
       } else {
         setLearnJustCompleted(false);
@@ -746,10 +772,61 @@ export default function App() {
     }
   };
 
-  const handleCreateProject = async (name: string) => {
+  const handleSelectWorkspaceRoot = useCallback(async (): Promise<string | null> => {
+    try {
+      const picked = await pickWorkspaceRootDirectory();
+      if (!picked) return null;
+      await saveFolderHandle(WORKSPACE_ROOT_HANDLE_KEY, picked.folderName, picked.dirHandle);
+      workspaceRootHandleRef.current = picked.dirHandle;
+      setWorkspaceRootName(picked.folderName);
+      showToast(
+        language === 'ar'
+          ? `تم تحديد المجلد الرئيسي "${picked.folderName}"`
+          : `Base device folder set to "${picked.folderName}"`
+      );
+      return picked.folderName;
+    } catch (err: any) {
+      const msg =
+        err?.name === 'SecurityError'
+          ? language === 'ar'
+            ? 'الوصول للمجلد يتطلب فتح التطبيق في نافذة مستقلة'
+            : 'Folder access requires opening PocketCode in a full tab or installed PWA'
+          : language === 'ar'
+          ? 'تعذر اختيار مجلد الجهاز'
+          : 'Could not select device folder';
+      showToast(msg);
+      return null;
+    }
+  }, [language, showToast]);
+
+  const handleCreateProject = async (
+    name: string,
+    options?: { createDeviceFolder?: boolean }
+  ) => {
     setLearnActiveExercise(null);
     setLearnSandboxCode(null);
     try {
+      let rootHandle = workspaceRootHandleRef.current;
+      if (options?.createDeviceFolder && !rootHandle && fsSupported) {
+        try {
+          const picked = await pickWorkspaceRootDirectory();
+          if (picked) {
+            rootHandle = picked.dirHandle;
+            workspaceRootHandleRef.current = picked.dirHandle;
+            setWorkspaceRootName(picked.folderName);
+            await saveFolderHandle(WORKSPACE_ROOT_HANDLE_KEY, picked.folderName, picked.dirHandle);
+          }
+        } catch (pickErr: any) {
+          if (pickErr?.name === 'SecurityError') {
+            showToast(
+              language === 'ar'
+                ? 'تم إنشاء المشروع محلياً (مجلد الجهاز يتطلب نافذة مستقلة)'
+                : 'Created locally (device folder access requires a full tab or PWA)'
+            );
+          }
+        }
+      }
+
       const res = await createProject(name);
       setProjects((prev) => [res.project, ...prev]);
       setActiveProjectId(res.project.id);
@@ -761,6 +838,31 @@ export default function App() {
       setEntryHtmlPath('index.html');
       linkedDirHandleRef.current = null;
       setLinkedFolderName(null);
+
+      if (options?.createDeviceFolder && rootHandle) {
+        try {
+          const createdFolder = await createNamedProjectFolderAndSync(
+            rootHandle,
+            res.project.id,
+            res.project.name,
+            res.files
+          );
+          await saveFolderHandle(
+            res.project.id,
+            createdFolder.folderName,
+            createdFolder.dirHandle
+          );
+          linkedDirHandleRef.current = createdFolder.dirHandle;
+          setLinkedFolderName(createdFolder.folderName);
+          showToast(
+            language === 'ar'
+              ? `تم إنشاء مجلد "${createdFolder.folderName}" على جهازك`
+              : `Created folder "${createdFolder.folderName}" on device`
+          );
+        } catch (diskErr) {
+          console.error('Device folder creation error:', diskErr);
+        }
+      }
     } catch (err) {
       console.error('Error creating project:', err);
     }
@@ -1718,13 +1820,29 @@ export default function App() {
         onOpenAiAssistant={() => setAiModalState({ isOpen: true, mode: 'explain' })}
       />
 
-      {/* PWA Install / Offline / Update Banner */}
-      <PWAStatusBanner
+      {/* Top Unified Controls, PWA Status & Extended Value Suggestions Bar */}
+      <QuickAccessoryBar
+        showBar={settings.showAccessoryBar}
+        hasEditableFile={Boolean(activeFile && (activeFile.kind !== 'image' || isCurrentFileSvgCode))}
+        isCollapsed={accessoryCollapsed}
+        onToggleCollapse={() => setAccessoryCollapsed((v) => !v)}
+        onInsertText={handleInsertText}
+        onApplyContextualValue={(suggestion: AutocompleteSuggestion, replaceLength: number) =>
+          editorRef.current?.applyContextualValue(suggestion, replaceLength)
+        }
+        contextualValues={contextualValues}
+        onTab={handleTab}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onToggleComment={handleToggleComment}
+        onIndent={handleIndent}
+        onOutdent={handleOutdent}
+        onTriggerAutocomplete={() => editorRef.current?.triggerAutocomplete()}
         language={language}
         isDark={isDark}
         isInstallable={isInstallable}
         isInstalled={isInstalled}
-        onInstall={triggerPwaInstall}
+        onInstallPwa={triggerPwaInstall}
       />
 
       {/* Main 3-Section Workspace */}
@@ -1757,6 +1875,8 @@ export default function App() {
           onUploadFiles={handleUploadFiles}
           fsSupported={fsSupported}
           linkedFolderName={linkedFolderName}
+          workspaceRootName={workspaceRootName}
+          onSelectWorkspaceRoot={handleSelectWorkspaceRoot}
           onOpenLocalFolder={handleOpenLocalFolder}
           onPullFromLocalFolder={handlePullFromLocalFolder}
           onPushToLocalFolder={handlePushToLocalFolder}
@@ -1839,28 +1959,6 @@ export default function App() {
               </div>
             )}
           </div>
-
-          {/* Optional / Collapsible Bottom Touch Accessory Bar */}
-          {settings.showAccessoryBar && activeFile && (activeFile.kind !== 'image' || isCurrentFileSvgCode) && (
-            <QuickAccessoryBar
-              isCollapsed={accessoryCollapsed}
-              onToggleCollapse={() => setAccessoryCollapsed((v) => !v)}
-              onInsertText={handleInsertText}
-              onApplyContextualValue={(suggestion: AutocompleteSuggestion, replaceLength: number) =>
-                editorRef.current?.applyContextualValue(suggestion, replaceLength)
-              }
-              contextualValues={contextualValues}
-              onTab={handleTab}
-              onUndo={handleUndo}
-              onRedo={handleRedo}
-              onToggleComment={handleToggleComment}
-              onIndent={handleIndent}
-              onOutdent={handleOutdent}
-              onTriggerAutocomplete={() => editorRef.current?.triggerAutocomplete()}
-              language={language}
-              isDark={isDark}
-            />
-          )}
 
           {/* Toast Indicator */}
           {toastMessage && (

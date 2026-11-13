@@ -198,8 +198,8 @@ html:not(.dark) .pc-ac-match {
   white-space: nowrap;
 }
 
-/* Hide default CodeMirror unmatched label duplicate when custom label renderer is used */
-.cm-tooltip-autocomplete > ul > li > span.cm-completionLabel:not(.pc-ac-label) {
+/* Hide default CodeMirror unmatched label duplicate when custom label renderer is present */
+.cm-tooltip-autocomplete > ul > li:has(.pc-ac-label) > span.cm-completionLabel:not(.pc-ac-label) {
   display: none;
 }
 

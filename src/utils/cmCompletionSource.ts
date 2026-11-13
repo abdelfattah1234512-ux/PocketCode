@@ -236,11 +236,11 @@ export const pocketCodeCompletionOptionRenderer = [
     render: (completion: Completion): Node | null => {
       const pc = completion as PocketCodeCompletion;
       const s = pc.suggestion;
-      if (!s || !s.matchPositions || s.matchPositions.length === 0) return null;
+      if (!s) return null;
 
       const labelEl = document.createElement('span');
       labelEl.className = 'cm-completionLabel pc-ac-label';
-      const posSet = new Set(s.matchPositions);
+      const posSet = new Set(s.matchPositions || []);
       const text = s.label;
 
       for (let i = 0; i < text.length; i++) {

@@ -7,6 +7,7 @@ import {
   resolveRelativePath,
   cleanUrlReference,
   findFileByPath,
+  sanitizeFolderName,
 } from './pathUtils';
 import { ProjectFile } from '../types/editor';
 
@@ -87,3 +88,13 @@ test('findFileByPath resolves exact, relative, case-insensitive, and unique base
   const found3 = findFileByPath(dummyFiles, 'logo.png', 'index.html');
   assert.strictEqual(found3?.id, '3');
 });
+
+test('sanitizeFolderName normalizes invalid filesystem characters and fallbacks cleanly', () => {
+  assert.strictEqual(sanitizeFolderName('My Portfolio'), 'My Portfolio');
+  assert.strictEqual(sanitizeFolderName('App: v2/beta*'), 'App- v2-beta-');
+  assert.strictEqual(sanitizeFolderName('  ...project...  '), 'project');
+  assert.strictEqual(sanitizeFolderName('..'), 'PocketCode-Project');
+  assert.strictEqual(sanitizeFolderName('   '), 'PocketCode-Project');
+  assert.strictEqual(sanitizeFolderName('مشروع ويب 1'), 'مشروع ويب 1');
+});
+

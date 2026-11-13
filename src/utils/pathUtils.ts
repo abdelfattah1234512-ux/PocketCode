@@ -158,3 +158,22 @@ export function findFileByPath(
 
   return undefined;
 }
+
+/**
+ * Sanitizes a user-entered project name into a safe cross-platform directory name
+ * for device internal storage (Android / ChromeOS / Desktop).
+ */
+export function sanitizeFolderName(rawName: string, fallback = 'PocketCode-Project'): string {
+  const cleaned = (rawName || '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return fallback;
+  }
+
+  return cleaned.slice(0, 80).trim() || fallback;
+}
+

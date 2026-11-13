@@ -581,10 +581,14 @@ export function getSuggestions(context: AutocompleteContext): AutocompleteSugges
       'stroke',
     ]);
     const isColorProp = Boolean(activeProp && COLOR_CAPABLE_PROPS.has(activeProp));
+    const prioritizedPropVals = propVals.map((item) => ({
+      ...item,
+      popularity: item.popularity + 30,
+    }));
     const merged = isColorProp
-      ? [...propVals, ...CSS_COLORS, ...CSS_FUNCTIONS]
-      : propVals.length > 0
-      ? [...propVals, ...CSS_FUNCTIONS]
+      ? [...prioritizedPropVals, ...CSS_COLORS, ...CSS_FUNCTIONS]
+      : prioritizedPropVals.length > 0
+      ? [...prioritizedPropVals, ...CSS_FUNCTIONS]
       : [...CSS_COLORS, ...CSS_FUNCTIONS];
 
     // Deduplicate by label (keeping first / highest-specificity entry)

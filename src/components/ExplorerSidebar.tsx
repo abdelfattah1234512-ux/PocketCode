@@ -35,7 +35,7 @@ import {
   ProjectFile,
   UILanguage,
 } from '../types/editor';
-import { normalizePath, getParentPath, isImageFile } from '../utils/pathUtils';
+import { normalizePath, getParentPath, isImageFile, sanitizeFolderName } from '../utils/pathUtils';
 import { findReferencesToImage } from '../utils/previewRewriter';
 import { t, isRtlLanguage } from '../utils/i18n';
 import { LearnPanel } from './LearnPanel';
@@ -48,7 +48,7 @@ interface ExplorerSidebarProps {
   projects: Project[];
   activeProject: Project;
   onSelectProject: (projectId: string) => void;
-  onCreateProject: (name: string) => void;
+  onCreateProject: (name: string, options?: { createDeviceFolder?: boolean }) => void;
   onRenameProject: (projectId: string, newName: string) => void;
   onDuplicateProject: (projectId: string) => void;
   onDeleteProject: (projectId: string) => void;
@@ -68,6 +68,8 @@ interface ExplorerSidebarProps {
   // Local disk 2-way folder sync
   fsSupported: boolean;
   linkedFolderName: string | null;
+  workspaceRootName?: string | null;
+  onSelectWorkspaceRoot?: () => Promise<string | null>;
   onOpenLocalFolder: () => void;
   onPullFromLocalFolder: () => void;
   onPushToLocalFolder: () => void;
@@ -124,6 +126,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   onUploadFiles,
   fsSupported,
   linkedFolderName,
+  workspaceRootName,
+  onSelectWorkspaceRoot,
   onOpenLocalFolder,
   onPullFromLocalFolder,
   onPushToLocalFolder,
@@ -152,6 +156,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     initialValue?: string;
   } | null>(null);
   const [modalInputValue, setModalInputValue] = useState('');
+  const [createInDeviceFolder, setCreateInDeviceFolder] = useState<boolean>(true);
 
   const [inlineAction, setInlineAction] = useState<{
     type: 'newFile' | 'newFolder' | 'rename' | 'renameFolder';
@@ -877,6 +882,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                         setIsProjectDropdownOpen(false);
                         setProjectActionModal({ type: 'create' });
                         setModalInputValue('');
+                        setCreateInDeviceFolder(Boolean(workspaceRootName) || fsSupported);
                       }}
                       className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs font-medium ${
                         isDark ? 'text-cyan-300 hover:bg-slate-800' : 'text-sky-700 hover:bg-slate-100'
@@ -1495,7 +1501,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
               </button>
             </div>
 
-            <div className="p-4">
+            <div className="p-4 space-y-3">
               {projectActionModal.type === 'delete' ? (
                 <p className="text-xs opacity-80 leading-relaxed">
                   {language === 'ar'
@@ -1503,31 +1509,110 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                     : 'Are you sure you want to delete this project and all its files? This action cannot be undone.'}
                 </p>
               ) : (
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold opacity-70 uppercase tracking-wider">
-                    {language === 'ar' ? 'اسم المشروع' : 'Project Name'}
-                  </label>
-                  <input
-                    type="text"
-                    autoFocus
-                    value={modalInputValue}
-                    onChange={(e) => setModalInputValue(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        if (projectActionModal.type === 'create') {
-                          onCreateProject(modalInputValue);
-                        } else if (projectActionModal.type === 'rename' && projectActionModal.projectId) {
-                          onRenameProject(projectActionModal.projectId, modalInputValue);
+                <>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-semibold opacity-70 uppercase tracking-wider">
+                      {language === 'ar' ? 'اسم المشروع' : 'Project Name'}
+                    </label>
+                    <input
+                      type="text"
+                      autoFocus
+                      value={modalInputValue}
+                      onChange={(e) => setModalInputValue(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          if (projectActionModal.type === 'create') {
+                            onCreateProject(modalInputValue, {
+                              createDeviceFolder: fsSupported && createInDeviceFolder,
+                            });
+                          } else if (projectActionModal.type === 'rename' && projectActionModal.projectId) {
+                            onRenameProject(projectActionModal.projectId, modalInputValue);
+                          }
+                          setProjectActionModal(null);
                         }
-                        setProjectActionModal(null);
-                      }
-                    }}
-                    placeholder="My Portfolio"
-                    className={`w-full px-3 py-2 border rounded-lg text-sm outline-none focus:border-cyan-500 ${
-                      isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-                    }`}
-                  />
-                </div>
+                      }}
+                      placeholder="My Portfolio"
+                      className={`w-full px-3 py-2 border rounded-lg text-sm outline-none focus:border-cyan-500 ${
+                        isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                      }`}
+                    />
+                  </div>
+
+                  {projectActionModal.type === 'create' && fsSupported && (
+                    <div
+                      className={`rounded-xl border p-2.5 space-y-2 text-xs ${
+                        isDark
+                          ? 'bg-slate-950/70 border-slate-800 text-slate-200'
+                          : 'bg-slate-50 border-slate-200 text-slate-800'
+                      }`}
+                    >
+                      <label className="flex items-start gap-2 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={createInDeviceFolder}
+                          onChange={(e) => setCreateInDeviceFolder(e.target.checked)}
+                          className="mt-0.5 rounded border-slate-500 text-cyan-500 focus:ring-cyan-500"
+                        />
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="font-semibold flex items-center gap-1.5">
+                            <HardDrive className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                            <span>{t(language, 'createDeviceFolderOption')}</span>
+                          </div>
+                          <p className="text-[11px] opacity-75 leading-snug">
+                            {t(language, 'createDeviceFolderDesc')}
+                          </p>
+                        </div>
+                      </label>
+
+                      {createInDeviceFolder && (
+                        <div
+                          className={`pt-2 border-t flex items-center justify-between gap-2 text-[11px] ${
+                            isDark ? 'border-slate-800' : 'border-slate-200'
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            {workspaceRootName ? (
+                              <>
+                                <div className="opacity-70">
+                                  {t(language, 'workspaceRootFolder')}:{' '}
+                                  <strong className="text-emerald-500 font-mono" dir="ltr">
+                                    {workspaceRootName}
+                                  </strong>
+                                </div>
+                                <div className="font-mono text-[10px] text-cyan-500 truncate" dir="ltr">
+                                  {t(language, 'willCreateFolderIn')} {workspaceRootName}/
+                                  {sanitizeFolderName(modalInputValue || 'New Project')}
+                                </div>
+                              </>
+                            ) : (
+                              <span className="opacity-75">
+                                {t(language, 'folderPickerPromptOnSave')}
+                              </span>
+                            )}
+                          </div>
+
+                          {onSelectWorkspaceRoot && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectWorkspaceRoot();
+                              }}
+                              className={`px-2 py-1 rounded-md font-semibold shrink-0 border transition ${
+                                isDark
+                                  ? 'bg-slate-800 border-slate-700 text-cyan-300 hover:bg-slate-700'
+                                  : 'bg-white border-slate-300 text-sky-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {workspaceRootName
+                                ? t(language, 'changeBaseFolder')
+                                : t(language, 'chooseBaseFolder')}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
@@ -1549,7 +1634,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                 type="button"
                 onClick={() => {
                   if (projectActionModal.type === 'create') {
-                    onCreateProject(modalInputValue);
+                    onCreateProject(modalInputValue, {
+                      createDeviceFolder: fsSupported && createInDeviceFolder,
+                    });
                   } else if (projectActionModal.type === 'rename' && projectActionModal.projectId) {
                     onRenameProject(projectActionModal.projectId, modalInputValue);
                   } else if (projectActionModal.type === 'delete' && projectActionModal.projectId) {
