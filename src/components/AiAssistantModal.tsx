@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Sparkles, X, Wand2, BookOpen, Wrench, Check, Loader2 } from 'lucide-react';
+import { Sparkles, X, Wand2, BookOpen, Wrench, Check, Loader2, WifiOff } from 'lucide-react';
 import { AiModelOption, LanguageMode, UILanguage } from '../types/editor';
 import { AiTaskMode, runGeminiAssistant, extractFirstCodeBlock } from '../utils/aiAssistant';
 import { t } from '../utils/i18n';
@@ -39,6 +39,20 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
   const [output, setOutput] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -174,9 +188,16 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
             />
           )}
 
+          {!isOnline && (
+            <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-400 text-xs flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>{t(uiLanguage, 'aiNeedsInternet')}</span>
+            </div>
+          )}
+
           <button
             type="button"
-            disabled={isLoading}
+            disabled={isLoading || !isOnline}
             onClick={() => handleRun()}
             className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-50"
           >

@@ -78,6 +78,8 @@ interface ExplorerSidebarProps {
   learnActiveExercise: LearningExercise | null;
   learnProgress: LearningProgress;
   learnCheckResults: ExerciseCheckResult[] | null;
+  learnCheckErrors?: string[];
+  learnTimedOut?: boolean;
   learnJustCompleted: boolean;
   learnIsChecking: boolean;
   onLearnSelectExercise: (ex: LearningExercise) => void;
@@ -135,6 +137,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   learnActiveExercise,
   learnProgress,
   learnCheckResults,
+  learnCheckErrors,
+  learnTimedOut,
   learnJustCompleted,
   learnIsChecking,
   onLearnSelectExercise,
@@ -799,6 +803,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
             activeExercise={learnActiveExercise}
             progress={learnProgress}
             checkResults={learnCheckResults}
+            checkErrors={learnCheckErrors}
+            timedOut={learnTimedOut}
             justCompleted={learnJustCompleted}
             isChecking={learnIsChecking}
             onSelectExercise={onLearnSelectExercise}

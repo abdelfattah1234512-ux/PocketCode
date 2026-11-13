@@ -70,8 +70,9 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Validate Firestore configuration on startup
-async function testConnection() {
+// Optional on-demand Firestore connectivity check (never called automatically at startup so app boots 100% offline)
+export async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -79,10 +80,6 @@ async function testConnection() {
       console.error('Please check your Firebase configuration.');
     }
   }
-}
-
-if (typeof window !== 'undefined') {
-  testConnection();
 }
 
 export async function signInWithGoogle(): Promise<User> {

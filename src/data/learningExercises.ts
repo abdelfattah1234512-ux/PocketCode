@@ -1,5 +1,4 @@
 import { LearningExercise } from '../types/editor';
-import { colorsMatch } from '../utils/learningChecker';
 
 export const LEARNING_EXERCISES: LearningExercise[] = [
   // ==========================================
@@ -32,18 +31,12 @@ export const LEARNING_EXERCISES: LearningExercise[] = [
       {
         label: 'وجود وسم <h1> يحتوي على PocketCode',
         explanation: 'أضف عنصراً من نوع <h1> واكتب بداخله PocketCode.',
-        test: (doc) => {
-          const h1 = doc.querySelector('h1');
-          return Boolean(h1 && h1.textContent && h1.textContent.toLowerCase().includes('pocketcode'));
-        },
+        code: `h.text(h.$('h1')).toLowerCase().includes('pocketcode')`,
       },
       {
         label: 'وجود وسم <p> يحتوي على 10 أحرف على الأقل',
         explanation: 'تأكد من وجود وسم <p> به جملة وصفية من 10 أحرف أو أكثر.',
-        test: (doc) => {
-          const p = doc.querySelector('p');
-          return Boolean(p && p.textContent && p.textContent.trim().length >= 10);
-        },
+        code: `h.text(h.$('p')).length >= 10`,
       },
     ],
   },
@@ -72,15 +65,12 @@ export const LEARNING_EXERCISES: LearningExercise[] = [
       {
         label: 'وجود قائمة <ul> في الصفحة',
         explanation: 'لم يتم العثور على عنصر <ul>.',
-        test: (doc) => Boolean(doc.querySelector('ul')),
+        code: `Boolean(h.$('ul'))`,
       },
       {
         label: 'تحتوي القائمة على 3 عناصر <li> على الأقل بنص واضح',
         explanation: 'أضف 3 عناصر <li> داخل <ul> وبداخل كل عنصر نص غير فارغ.',
-        test: (doc) => {
-          const items = Array.from(doc.querySelectorAll('ul > li'));
-          return items.length >= 3 && items.every((li) => (li.textContent || '').trim().length > 0);
-        },
+        code: `(() => { const items = h.$$('ul > li'); return items.length >= 3 && items.every(li => h.text(li).length > 0); })()`,
       },
     ],
   },
@@ -110,22 +100,12 @@ export const LEARNING_EXERCISES: LearningExercise[] = [
       {
         label: 'وجود رابط <a> يحتوي على href غير فارغ ونص للرابط',
         explanation: 'أضف وسم <a href="https://...">...</a>.',
-        test: (doc) => {
-          const a = doc.querySelector('a[href]');
-          return Boolean(a && (a.getAttribute('href') || '').trim().length > 0 && (a.textContent || '').trim().length > 0);
-        },
+        code: `(() => { const a = h.$('a[href]'); return Boolean(a && (a.getAttribute('href') || '').trim().length > 0 && h.text(a).length > 0); })()`,
       },
       {
         label: 'وجود صورة <img> مع خاصيتي src و alt',
         explanation: 'يجب إضافة وسم <img> مع src غير فارغ و alt غير فارغ لدعم الوصول Accessibility.',
-        test: (doc) => {
-          const img = doc.querySelector('img');
-          return Boolean(
-            img &&
-              (img.getAttribute('src') || '').trim().length > 0 &&
-              (img.getAttribute('alt') || '').trim().length > 0
-          );
-        },
+        code: `(() => { const img = h.$('img'); return Boolean(img && (img.getAttribute('src') || '').trim().length > 0 && (img.getAttribute('alt') || '').trim().length > 0); })()`,
       },
     ],
   },
@@ -153,13 +133,12 @@ export const LEARNING_EXERCISES: LearningExercise[] = [
       {
         label: 'وجود وسم <form> وبداخله حقل <input type="email">',
         explanation: 'ضع <input type="email" required> داخل <form>.',
-        test: (doc) => Boolean(doc.querySelector('form input[type="email"]')),
+        code: `Boolean(h.$('form input[type="email"]'))`,
       },
       {
         label: 'وجود <label> وزر <button type="submit"> داخل النموذج',
         explanation: 'أضف وسم <label> وزر من نوع submit داخل نفس <form>.',
-        test: (doc) =>
-          Boolean(doc.querySelector('form label') && doc.querySelector('form button[type="submit"]')),
+        code: `Boolean(h.$('form label') && h.$('form button[type="submit"]'))`,
       },
     ],
   },
@@ -194,20 +173,12 @@ h1 {
       {
         label: 'لون العنوان h1 هو الأحمر (red / #f00 / rgb(255, 0, 0))',
         explanation: 'اضبط الخاصية color: red; على العنصر h1.',
-        test: (doc, win) => {
-          const h1 = doc.querySelector('h1');
-          if (!h1) return false;
-          return colorsMatch(win.getComputedStyle(h1).color, 'red');
-        },
+        code: `h.isColor(h.$('h1'), 'color', 'red')`,
       },
       {
         label: 'لون خلفية .box هو #0f172a',
         explanation: 'اضبط background-color: #0f172a; داخل قاعدة .box.',
-        test: (doc, win) => {
-          const box = doc.querySelector('.box');
-          if (!box) return false;
-          return colorsMatch(win.getComputedStyle(box).backgroundColor, '#0f172a');
-        },
+        code: `h.isColor(h.$('.box'), 'backgroundColor', '#0f172a')`,
       },
     ],
   },
@@ -232,30 +203,17 @@ h1 {
       {
         label: 'مساحة padding داخلية >= 20px',
         explanation: 'تأكد أن padding-top في .card لا يقل عن 20px.',
-        test: (doc, win) => {
-          const el = doc.querySelector('.card');
-          if (!el) return false;
-          return parseFloat(win.getComputedStyle(el).paddingTop) >= 20;
-        },
+        code: `h.px(h.$('.card'), 'paddingTop') >= 20`,
       },
       {
         label: 'إطار border بسمك 2px ونمط solid',
         explanation: 'اكتب border: 2px solid #38bdf8; مثلاً على .card.',
-        test: (doc, win) => {
-          const el = doc.querySelector('.card');
-          if (!el) return false;
-          const st = win.getComputedStyle(el);
-          return parseFloat(st.borderTopWidth) >= 2 && st.borderTopStyle === 'solid';
-        },
+        code: `(() => { const el = h.$('.card'); return Boolean(el && h.px(el, 'borderTopWidth') >= 2 && h.css(el, 'borderTopStyle') === 'solid'); })()`,
       },
       {
         label: 'زوايا دائرية border-radius >= 12px',
         explanation: 'اضبط border-radius: 12px; أو أكثر على .card.',
-        test: (doc, win) => {
-          const el = doc.querySelector('.card');
-          if (!el) return false;
-          return parseFloat(win.getComputedStyle(el).borderTopLeftRadius) >= 12;
-        },
+        code: `h.px(h.$('.card'), 'borderTopLeftRadius') >= 12`,
       },
     ],
   },
@@ -279,21 +237,12 @@ h1 {
       {
         label: 'محاذاة النص في المنتصف (text-align: center)',
         explanation: 'أضف text-align: center; إلى .title.',
-        test: (doc, win) => {
-          const el = doc.querySelector('.title');
-          return Boolean(el && win.getComputedStyle(el).textAlign === 'center');
-        },
+        code: `h.css(h.$('.title'), 'textAlign') === 'center'`,
       },
       {
         label: 'حجم الخط 28px على الأقل وبوزن عريض (700/bold)',
         explanation: 'اضبط font-size: 28px; و font-weight: 700;.',
-        test: (doc, win) => {
-          const el = doc.querySelector('.title');
-          if (!el) return false;
-          const st = win.getComputedStyle(el);
-          const weight = parseInt(st.fontWeight, 10);
-          return parseFloat(st.fontSize) >= 28 && (weight >= 700 || st.fontWeight === 'bold');
-        },
+        code: `(() => { const el = h.$('.title'); if (!el) return false; const fw = h.css(el, 'fontWeight'); const w = parseInt(fw, 10); return h.px(el, 'fontSize') >= 28 && (w >= 700 || fw === 'bold'); })()`,
       },
     ],
   },
@@ -318,20 +267,12 @@ h1 {
       {
         label: 'مؤشر الفأرة cursor: pointer',
         explanation: 'أضف cursor: pointer; على .cta-btn.',
-        test: (doc, win) => {
-          const el = doc.querySelector('.cta-btn');
-          return Boolean(el && win.getComputedStyle(el).cursor === 'pointer');
-        },
+        code: `h.css(h.$('.cta-btn'), 'cursor') === 'pointer'`,
       },
       {
         label: 'لون الخلفية #10b981 ولون النص أبيض #ffffff',
         explanation: 'أضف background-color: #10b981; و color: white;.',
-        test: (doc, win) => {
-          const el = doc.querySelector('.cta-btn');
-          if (!el) return false;
-          const st = win.getComputedStyle(el);
-          return colorsMatch(st.backgroundColor, '#10b981') && colorsMatch(st.color, '#ffffff');
-        },
+        code: `(() => { const el = h.$('.cta-btn'); return Boolean(el && h.isColor(el, 'backgroundColor', '#10b981') && h.isColor(el, 'color', '#ffffff')); })()`,
       },
     ],
   },
@@ -370,20 +311,12 @@ h1 {
       {
         label: 'الحاوية .row تستخدم display: flex',
         explanation: 'أضف display: flex; داخل قاعدة .row.',
-        test: (doc, win) => {
-          const el = doc.querySelector('.row');
-          return Boolean(el && win.getComputedStyle(el).display === 'flex');
-        },
+        code: `h.css(h.$('.row'), 'display') === 'flex'`,
       },
       {
         label: 'وجود مسافة gap لا تقل عن 16px بين العناصر',
         explanation: 'استخدم gap: 16px; داخل .row.',
-        test: (doc, win) => {
-          const el = doc.querySelector('.row');
-          if (!el) return false;
-          const gapVal = parseFloat(win.getComputedStyle(el).columnGap || '0');
-          return gapVal >= 16;
-        },
+        code: `h.px(h.$('.row'), 'columnGap') >= 16`,
       },
     ],
   },
@@ -417,12 +350,7 @@ h1 {
       {
         label: 'تفعيل justify-content: center و align-items: center',
         explanation: 'تأكد من كتابة display: flex; justify-content: center; align-items: center;.',
-        test: (doc, win) => {
-          const stage = doc.querySelector('.stage');
-          if (!stage) return false;
-          const st = win.getComputedStyle(stage);
-          return st.display === 'flex' && st.justifyContent === 'center' && st.alignItems === 'center';
-        },
+        code: `(() => { const st = h.$('.stage'); return Boolean(st && h.css(st, 'display') === 'flex' && h.css(st, 'justifyContent') === 'center' && h.css(st, 'alignItems') === 'center'); })()`,
       },
     ],
   },
@@ -459,12 +387,7 @@ a { color: #38bdf8; text-decoration: none; }`,
       {
         label: 'توزيع space-between وتوسيط عمودي align-items: center',
         explanation: 'أضف display: flex; justify-content: space-between; align-items: center; لـ .navbar.',
-        test: (doc, win) => {
-          const nav = doc.querySelector('.navbar');
-          if (!nav) return false;
-          const st = win.getComputedStyle(nav);
-          return st.display === 'flex' && st.justifyContent === 'space-between' && st.alignItems === 'center';
-        },
+        code: `(() => { const nav = h.$('.navbar'); return Boolean(nav && h.css(nav, 'display') === 'flex' && h.css(nav, 'justifyContent') === 'space-between' && h.css(nav, 'alignItems') === 'center'); })()`,
       },
     ],
   },
@@ -500,18 +423,12 @@ a { color: #38bdf8; text-decoration: none; }`,
       {
         label: 'الحاوية .cards لديها flex-wrap: wrap',
         explanation: 'أضف flex-wrap: wrap; داخل .cards.',
-        test: (doc, win) => {
-          const el = doc.querySelector('.cards');
-          return Boolean(el && win.getComputedStyle(el).flexWrap === 'wrap');
-        },
+        code: `h.css(h.$('.cards'), 'flexWrap') === 'wrap'`,
       },
       {
         label: 'العناصر .card لديها flex-grow يساوي 1 أو أكثر',
         explanation: 'أضف flex-grow: 1; (أو flex: 1;) داخل .card.',
-        test: (doc, win) => {
-          const card = doc.querySelector('.card');
-          return Boolean(card && parseFloat(win.getComputedStyle(card).flexGrow) >= 1);
-        },
+        code: `parseFloat(h.css(h.$('.card'), 'flexGrow') || '0') >= 1`,
       },
     ],
   },
@@ -553,21 +470,12 @@ a { color: #38bdf8; text-decoration: none; }`,
       {
         label: 'تفعيل display: grid على .gallery',
         explanation: 'أضف display: grid; داخل قاعدة .gallery.',
-        test: (doc, win) => {
-          const g = doc.querySelector('.gallery');
-          return Boolean(g && win.getComputedStyle(g).display === 'grid');
-        },
+        code: `h.css(h.$('.gallery'), 'display') === 'grid'`,
       },
       {
         label: 'تقسيم الشبكة إلى 3 أعمدة متساوية مع gap',
         explanation: 'استخدم grid-template-columns: repeat(3, 1fr); و gap: 12px;.',
-        test: (doc, win) => {
-          const g = doc.querySelector('.gallery');
-          if (!g) return false;
-          const st = win.getComputedStyle(g);
-          const cols = st.gridTemplateColumns.trim().split(/\s+/).filter(Boolean);
-          return cols.length === 3 && parseFloat(st.gap || st.columnGap || '0') >= 12;
-        },
+        code: `(() => { const g = h.$('.gallery'); if (!g) return false; const cols = h.css(g, 'gridTemplateColumns').trim().split(/\\s+/).filter(Boolean); const gapVal = h.px(g, 'columnGap') || h.px(g, 'gap'); return cols.length === 3 && gapVal >= 12; })()`,
       },
     ],
   },
@@ -601,12 +509,7 @@ a { color: #38bdf8; text-decoration: none; }`,
       {
         label: 'تفعيل display: grid و align-items/justify-items: center',
         explanation: 'اكتب display: grid; place-items: center; على .hero.',
-        test: (doc, win) => {
-          const hero = doc.querySelector('.hero');
-          if (!hero) return false;
-          const st = win.getComputedStyle(hero);
-          return st.display === 'grid' && st.alignItems === 'center' && st.justifyItems === 'center';
-        },
+        code: `(() => { const hero = h.$('.hero'); return Boolean(hero && h.css(hero, 'display') === 'grid' && h.css(hero, 'alignItems') === 'center' && h.css(hero, 'justifyItems') === 'center'); })()`,
       },
     ],
   },
@@ -649,12 +552,7 @@ a { color: #38bdf8; text-decoration: none; }`,
       {
         label: 'امتداد .featured عبر عمودين ليصبح عرضه أكبر من .regular',
         explanation: 'أضف grid-column: span 2; داخل .featured.',
-        test: (doc) => {
-          const feat = doc.querySelector('.featured');
-          const reg = doc.querySelector('.regular');
-          if (!feat || !reg) return false;
-          return feat.getBoundingClientRect().width > reg.getBoundingClientRect().width * 1.5;
-        },
+        code: `(() => { const feat = h.$('.featured'); const reg = h.$('.regular'); return Boolean(feat && reg && feat.getBoundingClientRect().width > reg.getBoundingClientRect().width * 1.5); })()`,
       },
     ],
   },
@@ -685,23 +583,12 @@ main { background: #1e293b; color: #e2e8f0; padding: 16px; }`,
       {
         label: 'تفعيل display: grid و 3 صفوف في .page',
         explanation: 'أضف display: grid; و grid-template-rows: auto 1fr auto; لـ .page.',
-        test: (doc, win) => {
-          const page = doc.querySelector('.page');
-          if (!page) return false;
-          const st = win.getComputedStyle(page);
-          const rows = st.gridTemplateRows.trim().split(/\s+/).filter(Boolean);
-          return st.display === 'grid' && rows.length === 3;
-        },
+        code: `(() => { const page = h.$('.page'); if (!page) return false; const rows = h.css(page, 'gridTemplateRows').trim().split(/\\s+/).filter(Boolean); return h.css(page, 'display') === 'grid' && rows.length === 3; })()`,
       },
       {
         label: 'تمدد main ليصبح أطول من header و footer',
         explanation: 'تأكد من أن الصف الأوسط أخذ القيمة 1fr في grid-template-rows.',
-        test: (doc) => {
-          const main = doc.querySelector('main');
-          const header = doc.querySelector('header');
-          if (!main || !header) return false;
-          return main.getBoundingClientRect().height > header.getBoundingClientRect().height * 2;
-        },
+        code: `(() => { const main = h.$('main'); const header = h.$('header'); return Boolean(main && header && main.getBoundingClientRect().height > header.getBoundingClientRect().height * 2); })()`,
       },
     ],
   },
@@ -727,10 +614,7 @@ main { background: #1e293b; color: #e2e8f0; padding: 16px; }`,
       {
         label: 'تغيير نص #greeting ليحتوي على Hello PocketCode',
         explanation: 'استخدم document.getElementById("greeting").textContent لتحديث النص.',
-        test: (doc) => {
-          const el = doc.getElementById('greeting');
-          return Boolean(el && (el.textContent || '').includes('Hello PocketCode'));
-        },
+        code: `h.text(doc.getElementById('greeting')).includes('Hello PocketCode')`,
       },
     ],
   },
@@ -753,10 +637,7 @@ main { background: #1e293b; color: #e2e8f0; padding: 16px; }`,
       {
         label: 'عرض المجموع الصحيح (150) داخل #total',
         explanation: 'اجمع عناصر prices [40, 60, 50] وأسند الناتج 150 إلى #total.',
-        test: (doc) => {
-          const total = doc.getElementById('total');
-          return Boolean(total && (total.textContent || '').trim() === '150');
-        },
+        code: `h.text(doc.getElementById('total')) === '150'`,
       },
     ],
   },
@@ -780,10 +661,7 @@ const list = document.getElementById('items-list');
       {
         label: 'توليد 4 عناصر <li> داخل #items-list',
         explanation: 'تأكد من إضافة جميع عناصر مصفوفة langs الأربعة كـ <li> داخل #items-list.',
-        test: (doc) => {
-          const items = Array.from(doc.querySelectorAll('#items-list li'));
-          return items.length === 4 && items.some((li) => (li.textContent || '').includes('React'));
-        },
+        code: `(() => { const items = h.$$('#items-list li'); return items.length === 4 && items.some(li => h.text(li).includes('React')); })()`,
       },
     ],
   },
@@ -808,12 +686,7 @@ const statusEl = document.getElementById('status');
       {
         label: 'إضافة الكلاس "active" وتحديث النص إلى Active',
         explanation: 'استخدم statusEl.classList.add("active") واجعل النص Active.',
-        test: (doc) => {
-          const el = doc.getElementById('status');
-          return Boolean(
-            el && el.classList.contains('active') && (el.textContent || '').trim().toLowerCase() === 'active'
-          );
-        },
+        code: `(() => { const el = doc.getElementById('status'); return Boolean(el && el.classList.contains('active') && h.text(el).toLowerCase() === 'active'); })()`,
       },
     ],
   },
@@ -845,16 +718,7 @@ const incBtn = document.getElementById('inc-btn');
       {
         label: 'النقر على #inc-btn مرتين يرفع قيمة #count إلى 2',
         explanation: 'ربط addEventListener("click", ...) على #inc-btn يجب أن يزيد الرقم في #count عند كل ضغطة.',
-        test: (doc) => {
-          const btn = doc.getElementById('inc-btn') as HTMLButtonElement | null;
-          const countEl = doc.getElementById('count');
-          if (!btn || !countEl) return false;
-          const initial = parseInt(countEl.textContent || '0', 10) || 0;
-          btn.click();
-          btn.click();
-          const after = parseInt(countEl.textContent || '0', 10);
-          return after === initial + 2;
-        },
+        code: `(() => { const btn = doc.getElementById('inc-btn'); const countEl = doc.getElementById('count'); if (!btn || !countEl) return false; const initial = parseInt(countEl.textContent || '0', 10) || 0; btn.click(); btn.click(); return parseInt(countEl.textContent || '0', 10) === initial + 2; })()`,
       },
     ],
   },
@@ -882,17 +746,7 @@ const themeBtn = document.getElementById('theme-btn');
       {
         label: 'النقر الأول يفعّل الكلاس dark والنقر الثاني يزيله',
         explanation: 'استخدم classList.toggle("dark") داخل مستمع النقر على #theme-btn.',
-        test: (doc) => {
-          const btn = doc.getElementById('theme-btn') as HTMLButtonElement | null;
-          const panel = doc.getElementById('panel');
-          if (!btn || !panel) return false;
-          const hadDark = panel.classList.contains('dark');
-          btn.click();
-          const afterFirst = panel.classList.contains('dark');
-          btn.click();
-          const afterSecond = panel.classList.contains('dark');
-          return afterFirst !== hadDark && afterSecond === hadDark;
-        },
+        code: `(() => { const btn = doc.getElementById('theme-btn'); const panel = doc.getElementById('panel'); if (!btn || !panel) return false; const hadDark = panel.classList.contains('dark'); btn.click(); const afterFirst = panel.classList.contains('dark'); btn.click(); const afterSecond = panel.classList.contains('dark'); return afterFirst !== hadDark && afterSecond === hadDark; })()`,
       },
     ],
   },
@@ -917,15 +771,7 @@ const preview = document.getElementById('preview-name');
       {
         label: 'الكتابة في #name-input تظهر مباشرة في #preview-name',
         explanation: 'استخدم addEventListener("input", ...) وانسخ value إلى #preview-name.',
-        test: (doc, win) => {
-          const input = doc.getElementById('name-input') as HTMLInputElement | null;
-          const preview = doc.getElementById('preview-name');
-          if (!input || !preview) return false;
-          input.value = 'Sara';
-          const EventCtor = (win as any).Event || Event;
-          input.dispatchEvent(new EventCtor('input', { bubbles: true }));
-          return (preview.textContent || '').includes('Sara');
-        },
+        code: `(() => { const input = doc.getElementById('name-input'); const preview = doc.getElementById('preview-name'); if (!input || !preview) return false; input.value = 'Sara'; input.dispatchEvent(new win.Event('input', { bubbles: true })); return (preview.textContent || '').includes('Sara'); })()`,
       },
     ],
   },
@@ -954,20 +800,7 @@ const list = document.getElementById('todo-list');
       {
         label: 'كتابة مهمة والضغط على #add-btn يضيف عنصر <li> جديداً إلى #todo-list',
         explanation: 'عند الضغط على #add-btn، أنشئ <li> بالنص المأخوذ من input.value وألحقه بـ #todo-list.',
-        test: (doc) => {
-          const input = doc.getElementById('todo-input') as HTMLInputElement | null;
-          const addBtn = doc.getElementById('add-btn') as HTMLButtonElement | null;
-          const list = doc.getElementById('todo-list');
-          if (!input || !addBtn || !list) return false;
-          const beforeCount = list.querySelectorAll('li').length;
-          input.value = 'Build PocketCode App';
-          addBtn.click();
-          const items = Array.from(list.querySelectorAll('li'));
-          return (
-            items.length === beforeCount + 1 &&
-            items.some((li) => (li.textContent || '').includes('Build PocketCode App'))
-          );
-        },
+        code: `(() => { const input = doc.getElementById('todo-input'); const addBtn = doc.getElementById('add-btn'); const list = doc.getElementById('todo-list'); if (!input || !addBtn || !list) return false; const beforeCount = list.querySelectorAll('li').length; input.value = 'Build PocketCode App'; addBtn.click(); const items = Array.from(list.querySelectorAll('li')); return items.length === beforeCount + 1 && items.some(li => (li.textContent || '').includes('Build PocketCode App')); })()`,
       },
     ],
   },

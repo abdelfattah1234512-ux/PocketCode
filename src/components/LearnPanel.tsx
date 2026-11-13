@@ -27,6 +27,8 @@ interface LearnPanelProps {
   activeExercise: LearningExercise | null;
   progress: LearningProgress;
   checkResults: ExerciseCheckResult[] | null;
+  checkErrors?: string[];
+  timedOut?: boolean;
   justCompleted: boolean;
   isChecking: boolean;
   onSelectExercise: (exercise: LearningExercise) => void;
@@ -51,6 +53,8 @@ export const LearnPanel: React.FC<LearnPanelProps> = ({
   activeExercise,
   progress,
   checkResults,
+  checkErrors = [],
+  timedOut = false,
   justCompleted,
   isChecking,
   onSelectExercise,
@@ -260,6 +264,22 @@ export const LearnPanel: React.FC<LearnPanelProps> = ({
                   )}
                 </button>
               )}
+            </div>
+          )}
+
+          {/* Runtime Error or Timeout Notice */}
+          {timedOut && (
+            <div className="p-2.5 rounded-xl border bg-amber-500/15 border-amber-500/40 text-amber-300 text-xs font-medium">
+              {t(language, 'learnTimedOutError')}
+            </div>
+          )}
+
+          {checkErrors.length > 0 && (
+            <div className="p-2.5 rounded-xl border bg-rose-500/15 border-rose-500/40 text-rose-300 text-xs space-y-1">
+              <div className="font-semibold">{t(language, 'learnRuntimeErrorPrefix')}</div>
+              <div className="font-mono text-[11px] break-words" dir="ltr">
+                {checkErrors[0]}
+              </div>
             </div>
           )}
 

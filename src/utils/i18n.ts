@@ -124,7 +124,8 @@ const TRANSLATIONS = {
     offlineShort: 'Offline',
     installApp: 'Install App',
     installAppTitle: 'Install PocketCode as an offline app',
-    updateReady: 'New update ready offline',
+    offlineReady: 'Ready to work offline',
+    updateReady: 'New version available',
     reloadUpdate: 'Update Now',
     dismiss: 'Dismiss',
     // Settings
@@ -134,7 +135,12 @@ const TRANSLATIONS = {
     aiEnableDesc:
       'Optional helper for Explain Code, Fix Problem, and Generate Snippet. Editor works 100% offline without it.',
     aiApiKeyLabel: 'Gemini API Key (stored locally on this device only)',
-    aiModelLabel: 'Model',
+    aiModelLabel: 'Model ID (editable)',
+    aiModelHint: 'Default: gemini-4-hydrogen. You can edit or enter any valid Gemini model ID.',
+    aiKeyMissingHint: 'AI tools remain disabled until you paste an API key above.',
+    aiNeedsInternet: 'Needs internet — AI assistant is unavailable offline while the editor keeps working.',
+    learnTimedOutError: 'Execution timed out after 4s (check for an infinite loop in your script).',
+    learnRuntimeErrorPrefix: 'JavaScript runtime error:',
     // AI Modal
     aiExplain: 'Explain Code',
     aiFixProblem: 'Fix with AI',
@@ -264,6 +270,7 @@ const TRANSLATIONS = {
     offlineShort: 'بدون إنترنت',
     installApp: 'تثبيت التطبيق',
     installAppTitle: 'تثبيت PocketCode كتطبيق يعمل بدون إنترنت',
+    offlineReady: 'جاهز للعمل بدون إنترنت',
     updateReady: 'يتوفر تحديث جديد للتطبيق',
     reloadUpdate: 'تحديث الآن',
     dismiss: 'تجاهل',
@@ -274,7 +281,12 @@ const TRANSLATIONS = {
     aiEnableDesc:
       'مساعد اختياري لشرح الكود وإصلاح الأخطاء وتوليد أجزاء برمجية. التطبيق يعمل بدون إنترنت بدونه.',
     aiApiKeyLabel: 'مفتاح Gemini API (يُحفظ محلياً على جهازك فقط)',
-    aiModelLabel: 'النموذج',
+    aiModelLabel: 'معرّف النموذج (قابل للتعديل)',
+    aiModelHint: 'الافتراضي: gemini-4-hydrogen. يمكنك تعديل المعرّف أو كتابة أي نموذج صالح.',
+    aiKeyMissingHint: 'تظل ميزة الذكاء الاصطناعي معطّلة حتى تلصق مفتاح API أعلاه.',
+    aiNeedsInternet: 'يحتاج إلى إنترنت — المساعد غير متاح دون اتصال بينما يستمر المحرر بالعمل.',
+    learnTimedOutError: 'انتهت مهلة التشغيل (4 ثوانٍ) — تأكد من عدم وجود حلقة لانهائية في الكود.',
+    learnRuntimeErrorPrefix: 'خطأ أثناء تشغيل JavaScript:',
     // AI Modal
     aiExplain: 'شرح الكود',
     aiFixProblem: 'إصلاح بالذكاء الاصطناعي',

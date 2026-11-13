@@ -25,7 +25,8 @@ export interface Project {
 export type ThemePreference = 'dark' | 'light' | 'system';
 export type FontFamilyOption = 'system-mono' | 'jetbrains' | 'fira';
 export type UILanguage = 'en' | 'ar';
-export type AiModelOption = 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
+export type AiModelOption = string;
+export const DEFAULT_AI_MODEL = 'gemini-4-hydrogen';
 
 export interface EditorSettings {
   theme: ThemePreference;
@@ -61,7 +62,7 @@ export type ExerciseTopic =
 export interface ExerciseCheck {
   label: string;
   explanation?: string;
-  test: (doc: Document, win: Window) => boolean;
+  code: string;
 }
 
 export interface LearningExercise {

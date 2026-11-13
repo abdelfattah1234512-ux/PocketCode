@@ -1,7 +1,6 @@
 import React, { useEffect } from 'react';
 import { X, Sliders, RotateCcw, Sun, Moon, Monitor, Globe, Sparkles } from 'lucide-react';
 import {
-  AiModelOption,
   EditorSettings,
   FontFamilyOption,
   ThemePreference,
@@ -373,21 +372,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         : 'bg-white border-slate-300 text-slate-900'
                     }`}
                   />
+                  {!(settings.aiApiKey || '').trim() && (
+                    <p className={`text-[11px] ${isDark ? 'text-amber-300/90' : 'text-amber-700'}`}>
+                      {t(lang, 'aiKeyMissingHint')}
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold block">{t(lang, 'aiModelLabel')}</label>
-                  <select
-                    value={settings.aiModel || 'gemini-4-hydrogen'}
-                    onChange={(e) => onUpdateSettings({ aiModel: e.target.value as AiModelOption })}
-                    className={`w-full min-h-[36px] px-2.5 rounded-lg border text-xs font-mono outline-none ${
+                  <label htmlFor="pc-ai-model-input" className="text-xs font-semibold block">
+                    {t(lang, 'aiModelLabel')}
+                  </label>
+                  <input
+                    id="pc-ai-model-input"
+                    type="text"
+                    list="pc-ai-model-presets"
+                    value={settings.aiModel ?? 'gemini-4-hydrogen'}
+                    onChange={(e) => onUpdateSettings({ aiModel: e.target.value })}
+                    placeholder="gemini-4-hydrogen"
+                    className={`pc-code-ltr w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-mono outline-none ${
                       isDark
                         ? 'bg-neutral-900 border-neutral-700 text-white'
                         : 'bg-white border-slate-300 text-slate-900'
                     }`}
-                  >
-                    <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
-                    <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
-                  </select>
+                  />
+                  <datalist id="pc-ai-model-presets">
+                    <option value="gemini-4-hydrogen" />
+                    <option value="gemini-3.1-flash-lite" />
+                    <option value="gemini-4-argon" />
+                    <option value="gemini-4-carbon" />
+                  </datalist>
+                  <p className={`text-[11px] ${isDark ? 'text-neutral-400' : 'text-slate-600'}`}>
+                    {t(lang, 'aiModelHint')}
+                  </p>
                 </div>
               </div>
             )}

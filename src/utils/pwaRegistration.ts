@@ -26,8 +26,20 @@ export function subscribePwaUpdates(listener: PwaListener): () => void {
   return () => listeners.delete(listener);
 }
 
+const OFFLINE_READY_SEEN_KEY = 'pocketcode_offline_ready_seen';
+let offlineReadyTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function dismissOfflineReadyNotice(): void {
+  if (offlineReadyTimer) {
+    clearTimeout(offlineReadyTimer);
+    offlineReadyTimer = null;
+  }
+  currentState = { ...currentState, offlineReady: false };
+  emit();
+}
+
 export function dismissPwaUpdateBanner(): void {
-  currentState = { ...currentState, offlineReady: false, needRefresh: false };
+  currentState = { ...currentState, needRefresh: false };
   emit();
 }
 
@@ -36,18 +48,60 @@ export async function initPwaRegistration(): Promise<void> {
 
   try {
     const { registerSW } = await import('virtual:pwa-register');
-    const updateFn = registerSW({
+    const rawUpdateFn = registerSW({
       immediate: true,
       onNeedRefresh() {
-        currentState = { ...currentState, needRefresh: true, updateServiceWorker: updateFn };
+        currentState = {
+          ...currentState,
+          needRefresh: true,
+          updateServiceWorker: wrappedUpdateFn,
+        };
         emit();
       },
       onOfflineReady() {
-        currentState = { ...currentState, offlineReady: true, updateServiceWorker: updateFn };
-        emit();
+        let alreadySeen = false;
+        try {
+          alreadySeen = localStorage.getItem(OFFLINE_READY_SEEN_KEY) === '1';
+          if (!alreadySeen) {
+            localStorage.setItem(OFFLINE_READY_SEEN_KEY, '1');
+          }
+        } catch {
+          // Ignore storage errors
+        }
+        if (!alreadySeen) {
+          currentState = {
+            ...currentState,
+            offlineReady: true,
+            updateServiceWorker: wrappedUpdateFn,
+          };
+          emit();
+          if (offlineReadyTimer) clearTimeout(offlineReadyTimer);
+          offlineReadyTimer = setTimeout(() => {
+            offlineReadyTimer = null;
+            currentState = { ...currentState, offlineReady: false };
+            emit();
+          }, 10000);
+        }
       },
     });
-    currentState = { ...currentState, updateServiceWorker: updateFn };
+
+    const wrappedUpdateFn = async (reloadPage = true) => {
+      let reloaded = false;
+      const onControllerChange = () => {
+        if (reloadPage && !reloaded) {
+          reloaded = true;
+          window.location.reload();
+        }
+      };
+      if (reloadPage && navigator.serviceWorker) {
+        navigator.serviceWorker.addEventListener('controllerchange', onControllerChange, {
+          once: true,
+        });
+      }
+      await rawUpdateFn(reloadPage);
+    };
+
+    currentState = { ...currentState, updateServiceWorker: wrappedUpdateFn };
   } catch {
     // Dev mode without virtual:pwa-register active — register preview SW handler gracefully
     try {

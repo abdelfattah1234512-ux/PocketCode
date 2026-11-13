@@ -166,6 +166,8 @@ export default function App() {
   const [learnSandboxCode, setLearnSandboxCode] = useState<{ html: string; css: string; js: string } | null>(null);
   const [learnActiveFileId, setLearnActiveFileId] = useState<string>('learn-html');
   const [learnCheckResults, setLearnCheckResults] = useState<ExerciseCheckResult[] | null>(null);
+  const [learnCheckErrors, setLearnCheckErrors] = useState<string[]>([]);
+  const [learnTimedOut, setLearnTimedOut] = useState(false);
   const [learnJustCompleted, setLearnJustCompleted] = useState(false);
   const [learnIsChecking, setLearnIsChecking] = useState(false);
 
@@ -849,6 +851,8 @@ export default function App() {
       setLearnActiveExercise(exercise);
       setLearnSandboxCode(code);
       setLearnCheckResults(null);
+      setLearnCheckErrors([]);
+      setLearnTimedOut(false);
       setLearnJustCompleted(false);
       setEntryHtmlPath('index.html');
 
@@ -885,6 +889,8 @@ export default function App() {
     setLearnActiveExercise(null);
     setLearnSandboxCode(null);
     setLearnCheckResults(null);
+    setLearnCheckErrors([]);
+    setLearnTimedOut(false);
     setLearnJustCompleted(false);
     setSidebarTab('explorer');
   }, []);
@@ -907,6 +913,8 @@ export default function App() {
       editorRef.current?.replaceDocument(targetText);
     }
     setLearnCheckResults(null);
+    setLearnCheckErrors([]);
+    setLearnTimedOut(false);
     setLearnJustCompleted(false);
     const nextMap = { ...learnProgress.sandboxCodeByExercise };
     delete nextMap[learnActiveExercise.id];
@@ -938,6 +946,8 @@ export default function App() {
     try {
       const outcome = await runExerciseChecksInIframe(latestCode, learnActiveExercise);
       setLearnCheckResults(outcome.results);
+      setLearnCheckErrors(outcome.errors || []);
+      setLearnTimedOut(Boolean(outcome.timedOut));
 
       if (outcome.passed) {
         setLearnJustCompleted(true);
@@ -1777,6 +1787,7 @@ export default function App() {
 
   // --- Tab Management ---
   const handleSelectTab = (id: string) => {
+    editorRef.current?.flush();
     if (isLearningSandboxActive) {
       setLearnActiveFileId(id);
       return;
@@ -1792,6 +1803,7 @@ export default function App() {
 
   const handleCloseTab = (id: string) => {
     if (isLearningSandboxActive) return;
+    editorRef.current?.flush();
     const nextOpen = openFileIds.filter((tabId) => tabId !== id);
     setOpenFileIds(nextOpen);
     if (activeFileId === id) {
@@ -1801,12 +1813,14 @@ export default function App() {
 
   const handleCloseOtherTabs = (id: string) => {
     if (isLearningSandboxActive) return;
+    editorRef.current?.flush();
     setOpenFileIds([id]);
     setActiveFileId(id);
   };
 
   const handleCloseAllTabs = () => {
     if (isLearningSandboxActive) return;
+    editorRef.current?.flush();
     setOpenFileIds([]);
     setActiveFileId(null);
   };
@@ -2089,7 +2103,7 @@ export default function App() {
         category: 'File',
         action: () => setIsResetConfirmOpen(true),
       },
-      ...(settings.aiEnabled
+      ...(settings.aiEnabled && settings.aiApiKey?.trim()
         ? [
             {
               id: 'cmd-ai-assistant',
@@ -2117,6 +2131,7 @@ export default function App() {
       formatActiveDocument,
       settings.wordWrap,
       settings.aiEnabled,
+      settings.aiApiKey,
       handleOpenLiveChrome,
       fsSupported,
       handleManualSave,
@@ -2186,7 +2201,7 @@ export default function App() {
         onToggleLivePreview={() => setShowLivePreview(!showLivePreview)}
         onOpenImportExport={() => setIsImportExportOpen(true)}
         onOpenLiveChrome={handleOpenLiveChrome}
-        aiEnabled={settings.aiEnabled}
+        aiEnabled={Boolean(settings.aiEnabled && settings.aiApiKey?.trim())}
         onOpenAiAssistant={() => setAiModalState({ isOpen: true, mode: 'explain' })}
         cloudUser={
           firebaseUser
@@ -2268,6 +2283,8 @@ export default function App() {
           learnActiveExercise={learnActiveExercise}
           learnProgress={learnProgress}
           learnCheckResults={learnCheckResults}
+          learnCheckErrors={learnCheckErrors}
+          learnTimedOut={learnTimedOut}
           learnJustCompleted={learnJustCompleted}
           learnIsChecking={learnIsChecking}
           onLearnSelectExercise={handleLearnSelectExercise}
@@ -2443,7 +2460,7 @@ export default function App() {
           errors={validationResult.errors}
           allProblems={allProjectProblems}
           onGoToLocation={handleJumpToLocation}
-          aiEnabled={settings.aiEnabled}
+          aiEnabled={Boolean(settings.aiEnabled && settings.aiApiKey?.trim())}
           onFixWithAi={(problemMessage, fileId) => {
             setIsErrorFinderOpen(false);
             if (fileId !== displayedActiveFileId) {

@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { WifiOff, Download, RefreshCw, X } from 'lucide-react';
+import { WifiOff, CheckCircle2, Download, RefreshCw, X } from 'lucide-react';
 import { UILanguage } from '../types/editor';
 import { t } from '../utils/i18n';
 import {
   subscribePwaUpdates,
+  dismissOfflineReadyNotice,
   dismissPwaUpdateBanner,
   PwaUpdateState,
 } from '../utils/pwaRegistration';
@@ -47,7 +48,7 @@ export const PWAStatusBanner: React.FC<PWAStatusBannerProps> = ({
   }, []);
 
   const showInstallBanner = isInstallable && !isInstalled && !dismissInstall;
-  if (isOnline && !pwaState.needRefresh && !showInstallBanner) return null;
+  if (isOnline && !pwaState.offlineReady && !pwaState.needRefresh && !showInstallBanner) return null;
 
   return (
     <div
@@ -63,8 +64,23 @@ export const PWAStatusBanner: React.FC<PWAStatusBannerProps> = ({
           </div>
         )}
 
+        {pwaState.offlineReady && (
+          <div role="status" className="flex items-center gap-1.5 text-emerald-500 font-medium">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <span>{t(language, 'offlineReady')}</span>
+            <button
+              type="button"
+              onClick={dismissOfflineReadyNotice}
+              aria-label={t(language, 'dismiss')}
+              className="p-0.5 opacity-70 hover:opacity-100"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
         {pwaState.needRefresh && (
-          <div className="flex items-center gap-2">
+          <div role="status" className="flex items-center gap-2">
             <RefreshCw className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
             <span className="font-semibold">{t(language, 'updateReady')}</span>
             <button

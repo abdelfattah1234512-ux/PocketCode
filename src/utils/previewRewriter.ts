@@ -385,14 +385,14 @@ export async function buildVirtualPreviewDocument(options: {
     : '';
 
   if (baseHtml.includes('</head>')) {
-    baseHtml = baseHtml.replace('</head>', `${bridgeScript}\n${extraCss}\n</head>`);
+    baseHtml = baseHtml.replace('</head>', () => `${bridgeScript}\n${extraCss}\n</head>`);
   } else {
     baseHtml = `${bridgeScript}\n${extraCss}\n${baseHtml}`;
   }
 
   if (extraJs) {
     if (baseHtml.includes('</body>')) {
-      baseHtml = baseHtml.replace('</body>', `${extraJs}\n</body>`);
+      baseHtml = baseHtml.replace('</body>', () => `${extraJs}\n</body>`);
     } else {
       baseHtml = `${baseHtml}\n${extraJs}`;
     }

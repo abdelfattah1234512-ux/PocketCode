@@ -144,3 +144,60 @@ test('buildVirtualPreviewDocument inlines relative CSS, JS, and navigation scrip
   assert.equal(navTarget?.path, 'index.html');
 });
 
+test('buildVirtualPreviewDocument preserves $, $\', $$, $&, and $` patterns byte-for-byte unchanged', async () => {
+  const trickyScript = [
+    "const price = 'Price: $' + 5;",
+    'const patterns = "$\\\' $$ $& $`";',
+    "console.log(price, patterns, `Price: $' $$ $& $`);",
+  ].join('\n');
+
+  const trickyCss = `/* comment with $' $$ $& $\` */
+.price::before { content: "$' $$ $& $\`"; color: #38bdf8; }`;
+
+  const files: ProjectFile[] = [
+    {
+      id: 'html-dollar',
+      path: 'index.html',
+      name: 'index.html',
+      kind: 'text',
+      language: 'html',
+      content: '<!DOCTYPE html><html><head><title>Dollar Test</title></head><body><h1>Shop</h1></body></html>',
+      size: 92,
+      updatedAt: 1000,
+    },
+    {
+      id: 'css-dollar',
+      path: 'styles.css',
+      name: 'styles.css',
+      kind: 'text',
+      language: 'css',
+      content: trickyCss,
+      size: trickyCss.length,
+      updatedAt: 1000,
+    },
+    {
+      id: 'js-dollar',
+      path: 'app.js',
+      name: 'app.js',
+      kind: 'text',
+      language: 'js',
+      content: trickyScript,
+      size: trickyScript.length,
+      updatedAt: 1000,
+    },
+  ];
+
+  const { html } = await buildVirtualPreviewDocument({
+    files,
+    entryHtmlPath: 'index.html',
+    bridgeToken: 'tok-dollar',
+    includeBridge: true,
+  });
+
+  assert.ok(html.includes(trickyScript), 'Script with $ patterns must appear byte-for-byte unchanged');
+  assert.ok(html.includes(trickyCss), 'CSS with $ patterns must appear byte-for-byte unchanged');
+  assert.ok(html.includes('</head>'), 'Closing </head> tag must remain intact');
+  assert.ok(html.includes('</body>'), 'Closing </body> tag must remain intact');
+});
+
+

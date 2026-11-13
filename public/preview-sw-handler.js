@@ -114,13 +114,21 @@ async function pcHandlePreviewRequest(request) {
   }
 }
 
-self.addEventListener('install', (event) => {
-  self.skipWaiting();
-});
+const PC_IS_STANDALONE_PREVIEW_SW =
+  typeof self !== 'undefined' &&
+  self.registration &&
+  typeof self.registration.scope === 'string' &&
+  self.registration.scope.includes(PC_PREVIEW_PREFIX);
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
-});
+if (PC_IS_STANDALONE_PREVIEW_SW) {
+  self.addEventListener('install', () => {
+    self.skipWaiting();
+  });
+
+  self.addEventListener('activate', (event) => {
+    event.waitUntil(self.clients.claim());
+  });
+}
 
 self.addEventListener('fetch', (event) => {
   try {

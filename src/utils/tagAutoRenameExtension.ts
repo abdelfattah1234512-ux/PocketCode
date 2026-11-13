@@ -61,6 +61,9 @@ export const autoRenameHtmlTagExtension = EditorState.transactionFilter.of((tr: 
 
   if (!openTagName || !closeTagName) return tr;
 
+  // Never modify or shrink the opening tag when the user edits or deletes the closing tag
+  if (parentTag.name !== 'OpenTag') return tr;
+
   // Ensure the edit falls cleanly within the active TagName bounds
   if (changeFrom < tagNameNode.from || changeTo > tagNameNode.to) {
     return tr;
@@ -75,8 +78,7 @@ export const autoRenameHtmlTagExtension = EditorState.transactionFilter.of((tr: 
     return tr;
   }
 
-  const partnerNode = parentTag.name === 'OpenTag' ? closeTagName : openTagName;
-  const currentPartnerName = tr.startState.doc.sliceString(partnerNode.from, partnerNode.to);
+  const currentPartnerName = tr.startState.doc.sliceString(closeTagName.from, closeTagName.to);
   if (currentPartnerName === newTagName) {
     return tr;
   }
@@ -85,8 +87,8 @@ export const autoRenameHtmlTagExtension = EditorState.transactionFilter.of((tr: 
     tr,
     {
       changes: {
-        from: partnerNode.from,
-        to: partnerNode.to,
+        from: tr.changes.mapPos(closeTagName.from),
+        to: tr.changes.mapPos(closeTagName.to),
         insert: newTagName,
       },
       sequential: true,

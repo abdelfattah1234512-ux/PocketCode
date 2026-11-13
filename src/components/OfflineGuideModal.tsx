@@ -107,13 +107,13 @@ export const OfflineGuideModal: React.FC<OfflineGuideModalProps> = ({
             <p className="leading-relaxed ps-7">
               {isAr ? (
                 <>
-                  افتح قائمة المتصفح <strong>(⋮)</strong> واضغط <strong>"تثبيت التطبيق"</strong> أو{' '}
-                  <strong>"إضافة إلى الشاشة الرئيسية"</strong> ليصبح PocketCode تطبيقاً كاملاً يعمل بدون إنترنت.
+                  ثبّت التطبيق من قائمة Chrome <strong>(⋮)</strong> ← <strong>"تثبيت التطبيق"</strong> أو{' '}
+                  <strong>"إضافة إلى الشاشة الرئيسية"</strong> أثناء الاتصال بالإنترنت، وافتحه مرة واحدة ليعمل بعدها بدون إنترنت. وعند صدور نسخة جديدة، افتحه مرة واحدة متصلاً بالإنترنت للتحديث.
                 </>
               ) : (
                 <>
-                  Tap the browser menu <strong>(⋮)</strong> and tap <strong>"Install app"</strong> or{' '}
-                  <strong>"Add to Home Screen"</strong>. PocketCode will run as a standalone offline app.
+                  Install from Chrome menu <strong>(⋮)</strong> &gt; <strong>"Install app"</strong> (or{' '}
+                  <strong>"Add to Home screen"</strong>) while online, open it once, then it works offline. After a new version is published, open it once online to update.
                 </>
               )}
             </p>

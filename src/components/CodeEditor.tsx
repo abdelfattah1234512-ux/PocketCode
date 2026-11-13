@@ -135,14 +135,46 @@ interface CodeEditorProps {
   cacheKey?: string;
 }
 
+// Module-level caches keep per-file EditorState (undo/redo history, folds, selection)
+// and scroll offsets alive even if CodeEditor unmounts temporarily (e.g., viewing an image or closing tabs).
+const MAX_CACHED_EDITOR_STATES = 80;
+const persistentEditorStateCache = new Map<string, EditorState>();
+const persistentEditorScrollCache = new Map<string, { top: number; left: number }>();
+
+function setCachedEditorState(key: string, state: EditorState) {
+  if (persistentEditorStateCache.has(key)) {
+    persistentEditorStateCache.delete(key);
+  }
+  persistentEditorStateCache.set(key, state);
+  if (persistentEditorStateCache.size > MAX_CACHED_EDITOR_STATES) {
+    const oldestKey = persistentEditorStateCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      persistentEditorStateCache.delete(oldestKey);
+      persistentEditorScrollCache.delete(oldestKey);
+    }
+  }
+}
+
+export function clearPersistentEditorStateCache(prefix?: string) {
+  if (!prefix) {
+    persistentEditorStateCache.clear();
+    persistentEditorScrollCache.clear();
+    return;
+  }
+  for (const key of Array.from(persistentEditorStateCache.keys())) {
+    if (key.startsWith(prefix)) {
+      persistentEditorStateCache.delete(key);
+      persistentEditorScrollCache.delete(key);
+    }
+  }
+}
+
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
   ({ file, allFiles, onChangeContent, effectiveTheme, settings, cacheKey }, ref) => {
     const resolvedCacheKey = cacheKey || `${file.projectId || 'default'}::${file.id}`;
 
     const containerRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
-    const stateCacheRef = useRef<Map<string, EditorState>>(new Map());
-    const scrollCacheRef = useRef<Map<string, { top: number; left: number }>>(new Map());
     const activeCacheKeyRef = useRef<string>(resolvedCacheKey);
 
     // Keep latest props in one ref so long-lived CodeMirror closures never capture stale values
@@ -539,19 +571,43 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       syncCtrl.setActiveFileId(latestRef.current.file.id);
       textSyncRef.current = syncCtrl;
 
-      const initialState = createEditorStateForFile(
-        latestRef.current.file,
-        latestRef.current.settings,
-        latestRef.current.effectiveTheme
-      );
-      stateCacheRef.current.set(latestRef.current.cacheKey, initialState);
-      activeCacheKeyRef.current = latestRef.current.cacheKey;
+      const mountKey = latestRef.current.cacheKey;
+      const mountTargetContent = latestRef.current.file.content || '';
+      let initialState = persistentEditorStateCache.get(mountKey);
+      if (
+        initialState &&
+        (initialState.doc.length !== mountTargetContent.length ||
+          initialState.doc.toString() !== mountTargetContent)
+      ) {
+        initialState = undefined;
+        persistentEditorStateCache.delete(mountKey);
+      }
+      if (!initialState) {
+        initialState = createEditorStateForFile(
+          latestRef.current.file,
+          latestRef.current.settings,
+          latestRef.current.effectiveTheme
+        );
+      }
+      setCachedEditorState(mountKey, initialState);
+      activeCacheKeyRef.current = mountKey;
 
       const view = new EditorView({
         state: initialState,
         parent: containerRef.current,
       });
       viewRef.current = view;
+
+      const mountScroll = persistentEditorScrollCache.get(mountKey);
+      if (mountScroll) {
+        requestAnimationFrame(() => {
+          if (viewRef.current && activeCacheKeyRef.current === mountKey) {
+            viewRef.current.scrollDOM.scrollTop = mountScroll.top;
+            viewRef.current.scrollDOM.scrollLeft = mountScroll.left;
+          }
+        });
+      }
+
       publishCursorTelemetry(view, false);
 
       return () => {
@@ -559,10 +615,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         syncCtrl.cancel();
         if (navCompletionTimerRef.current) clearTimeout(navCompletionTimerRef.current);
         if (telemetryTimerRef.current) clearTimeout(telemetryTimerRef.current);
+        setCachedEditorState(activeCacheKeyRef.current, view.state);
+        persistentEditorScrollCache.set(activeCacheKeyRef.current, {
+          top: view.scrollDOM.scrollTop,
+          left: view.scrollDOM.scrollLeft,
+        });
         view.destroy();
         viewRef.current = null;
-        stateCacheRef.current.clear();
-        scrollCacheRef.current.clear();
       };
     }, []);
 
@@ -580,8 +639,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         textSyncRef.current?.setActiveFileId(file.id);
 
         // Save previous tab's EditorState & scroll offsets
-        stateCacheRef.current.set(prevKey, view.state);
-        scrollCacheRef.current.set(prevKey, {
+        setCachedEditorState(prevKey, view.state);
+        persistentEditorScrollCache.set(prevKey, {
           top: view.scrollDOM.scrollTop,
           left: view.scrollDOM.scrollLeft,
         });
@@ -591,7 +650,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         dismissedPosRef.current = null;
 
         const targetContent = file.content || '';
-        let nextState = stateCacheRef.current.get(nextKey);
+        let nextState = persistentEditorStateCache.get(nextKey);
 
         if (
           nextState &&
@@ -600,17 +659,17 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         ) {
           // Document changed externally while tab was inactive — rebuild clean state
           nextState = undefined;
-          stateCacheRef.current.delete(nextKey);
+          persistentEditorStateCache.delete(nextKey);
         }
 
         if (!nextState) {
           nextState = createEditorStateForFile(file, latestRef.current.settings, effectiveTheme);
-          stateCacheRef.current.set(nextKey, nextState);
         }
+        setCachedEditorState(nextKey, nextState);
 
         view.setState(nextState);
 
-        const savedScroll = scrollCacheRef.current.get(nextKey);
+        const savedScroll = persistentEditorScrollCache.get(nextKey);
         if (savedScroll) {
           requestAnimationFrame(() => {
             if (viewRef.current && activeCacheKeyRef.current === nextKey) {
@@ -785,8 +844,20 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         view.focus();
       },
 
-      handleUndo: () => (viewRef.current ? undo(viewRef.current) : false),
-      handleRedo: () => (viewRef.current ? redo(viewRef.current) : false),
+      handleUndo: () => {
+        const view = viewRef.current;
+        if (!view) return false;
+        const ok = undo(view);
+        view.focus();
+        return ok;
+      },
+      handleRedo: () => {
+        const view = viewRef.current;
+        if (!view) return false;
+        const ok = redo(view);
+        view.focus();
+        return ok;
+      },
 
       handleToggleComment: () => {
         const view = viewRef.current;
@@ -914,7 +985,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         if (error || !regex) return;
 
         const docText = view.state.doc.toString();
-        const newText = docText.replace(regex, replacement);
+        const newText = useRegex
+          ? docText.replace(regex, replacement)
+          : docText.replace(regex, () => replacement);
         if (newText !== docText) {
           view.dispatch({
             changes: { from: 0, to: docText.length, insert: newText },
