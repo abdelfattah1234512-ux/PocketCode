@@ -347,7 +347,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept=".html,.css,.js,.jsx,.tsx,.ts,.json,.svg,.txt,.png,.jpg,.jpeg,.webp,.gif,.ico,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus,.weba,.mp4,.webm,.mov,.ogv,.m4v,.mkv"
+                    accept=".html,.css,.js,.jsx,.tsx,.ts,.json,.md,.markdown,.svg,.txt,.png,.jpg,.jpeg,.webp,.gif,.ico,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus,.weba,.mp4,.webm,.mov,.ogv,.m4v,.mkv"
                     onChange={(e) => {
                       if (e.target.files && e.target.files.length > 0) {
                         processFiles(e.target.files);

@@ -1,4 +1,4 @@
-export type LanguageMode = 'html' | 'css' | 'js' | 'jsx' | 'tsx' | 'json';
+export type LanguageMode = 'html' | 'css' | 'js' | 'jsx' | 'tsx' | 'json' | 'markdown';
 export type FileKind = 'text' | 'image' | 'audio' | 'video';
 
 export interface ProjectFile {
@@ -151,6 +151,11 @@ export function isVideoFile(pathOrName: string): boolean {
   return VIDEO_EXTENSIONS.has(ext);
 }
 
+export function isMarkdownFile(pathOrName: string): boolean {
+  const ext = pathOrName.split('.').pop()?.toLowerCase() || '';
+  return ext === 'md' || ext === 'markdown' || ext === 'mdx';
+}
+
 export function isBinaryFileKind(kind?: FileKind): boolean {
   return kind === 'image' || kind === 'audio' || kind === 'video';
 }
@@ -217,6 +222,10 @@ export function getMediaMimeType(pathOrName: string): string {
       return 'application/javascript';
     case 'json':
       return 'application/json';
+    case 'md':
+    case 'markdown':
+    case 'mdx':
+      return 'text/markdown';
     default:
       return 'application/octet-stream';
   }
@@ -228,6 +237,7 @@ export function detectLanguageFromName(name: string): LanguageMode {
   if (lower.endsWith('.jsx')) return 'jsx';
   if (lower.endsWith('.tsx')) return 'tsx';
   if (lower.endsWith('.json')) return 'json';
+  if (lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.mdx')) return 'markdown';
   if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.ts')) return 'js';
   return 'html';
 }

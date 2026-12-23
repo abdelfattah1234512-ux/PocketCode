@@ -94,6 +94,8 @@ export const FileTabs: React.FC<FileTabsProps> = ({
         return <FileCode2 className="w-3.5 h-3.5 shrink-0 text-sky-500" />;
       case 'js':
         return <FileCode2 className="w-3.5 h-3.5 shrink-0 text-amber-500" />;
+      case 'markdown':
+        return <FileText className="w-3.5 h-3.5 shrink-0 text-cyan-400" />;
       default:
         return <FileText className="w-3.5 h-3.5 shrink-0 text-slate-400" />;
     }

@@ -12,6 +12,8 @@ import { BreadcrumbsBar } from './components/BreadcrumbsBar';
 import { CodeEditor, CodeEditorHandle } from './components/CodeEditor';
 import { ImageViewer } from './components/ImageViewer';
 import { MediaViewer } from './components/MediaViewer';
+import { MarkdownPreview } from './components/MarkdownPreview';
+import { SnippetsManagerModal } from './components/SnippetsManagerModal';
 import { LivePreviewPanel } from './components/LivePreviewPanel';
 import { PreviewDrawer } from './components/PreviewDrawer';
 import { FindReplaceModal } from './components/FindReplaceModal';
@@ -42,6 +44,7 @@ import {
   detectFileKind,
   detectLanguageFromName,
   isBinaryFileKind,
+  isMarkdownFile,
   getMediaMimeType,
   formatBytes,
   resolveEffectiveTheme,
@@ -100,6 +103,7 @@ import {
 import { runExerciseChecksInIframe } from './utils/learningChecker';
 import { LEARNING_EXERCISES } from './data/learningExercises';
 import { isRtlLanguage, t } from './utils/i18n';
+import { parseSnippetText } from './utils/snippets';
 import { AiTaskMode } from './utils/aiAssistant';
 import {
   overlayLiveFiles,
@@ -211,6 +215,8 @@ export default function App() {
     goToDefinition: () => {},
   });
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isSnippetsOpen, setIsSnippetsOpen] = useState(false);
+  const [markdownViewMode, setMarkdownViewMode] = useState<'code' | 'split' | 'preview'>('split');
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isErrorFinderOpen, setIsErrorFinderOpen] = useState(false);
   const [isImportExportOpen, setIsImportExportOpen] = useState(false);
@@ -1603,6 +1609,8 @@ export default function App() {
         ? '/* Stylesheet */\n'
         : baseName.endsWith('.json')
         ? '{\n  \n}'
+        : isMarkdownFile(baseName)
+        ? `# ${baseName.replace(/\.(md|markdown|mdx)$/i, '')}\n\nWrite your notes here...\n`
         : '// JavaScript\n';
 
     const newFile: ProjectFile = {
@@ -2410,6 +2418,31 @@ export default function App() {
           ]
         : []),
       {
+        id: 'cmd-user-snippets',
+        label:
+          language === 'ar'
+            ? 'إدارة مقاطع الكود المخصصة (User Snippets)'
+            : 'Manage User Snippets',
+        category: 'Editor',
+        action: () => setIsSnippetsOpen(true),
+      },
+      ...(activeFile && isMarkdownFile(activeFile.name)
+        ? [
+            {
+              id: 'cmd-toggle-md-preview',
+              label:
+                language === 'ar'
+                  ? 'تبديل معاينة Markdown الحية'
+                  : 'Toggle Markdown Live Preview',
+              category: 'Preview',
+              action: () =>
+                setMarkdownViewMode((m) =>
+                  m === 'code' ? 'split' : m === 'split' ? 'preview' : 'code'
+                ),
+            },
+          ]
+        : []),
+      {
         id: 'cmd-settings',
         label: t(language, 'editorSettings'),
         category: 'Preferences',
@@ -2432,6 +2465,7 @@ export default function App() {
       handleOpenLiveChrome,
       fsSupported,
       handleManualSave,
+      activeFile,
     ]
   );
 
@@ -2652,6 +2686,93 @@ export default function App() {
                   language={language}
                   isDark={isDark}
                 />
+              ) : isMarkdownFile(activeFile.name) ? (
+                <div className="flex-1 flex flex-col overflow-hidden">
+                  {/* Compact Markdown Mode Toolbar */}
+                  <div
+                    className={`h-9 px-3 border-b flex items-center justify-between gap-2 shrink-0 text-xs ${
+                      isDark
+                        ? 'bg-slate-900/90 border-slate-800 text-slate-300'
+                        : 'bg-slate-100 border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <span className="font-mono text-[11px] font-semibold text-cyan-400">
+                      Markdown
+                    </span>
+                    <div
+                      className={`flex items-center gap-0.5 p-0.5 rounded-lg border ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-800'
+                          : 'bg-white border-slate-300'
+                      }`}
+                    >
+                      {(
+                        [
+                          { id: 'code', label: language === 'ar' ? 'كود' : 'Code' },
+                          { id: 'split', label: language === 'ar' ? 'منقسم' : 'Split' },
+                          { id: 'preview', label: language === 'ar' ? 'معاينة' : 'Preview' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setMarkdownViewMode(opt.id)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition ${
+                            markdownViewMode === opt.id
+                              ? isDark
+                                ? 'bg-cyan-500/20 text-cyan-300'
+                                : 'bg-sky-100 text-sky-900'
+                              : isDark
+                              ? 'text-slate-400 hover:text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Markdown Editor / Preview Stage */}
+                  <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
+                    {markdownViewMode !== 'preview' && (
+                      <div
+                        className={`flex flex-col overflow-hidden ${
+                          markdownViewMode === 'split'
+                            ? 'flex-1 min-h-0 min-w-0 border-b md:border-b-0 md:border-e border-slate-800/70'
+                            : 'flex-1 min-h-0 min-w-0'
+                        }`}
+                      >
+                        <CodeEditor
+                          ref={editorRef}
+                          cacheKey={
+                            isLearningSandboxActive && learnActiveExercise
+                              ? `sandbox-${learnActiveExercise.id}::${activeFile.id}`
+                              : `${activeProjectId}::${activeFile.id}`
+                          }
+                          file={activeFile}
+                          allFiles={displayedFiles}
+                          onChangeContent={handleContentChange}
+                          onGoToDefinition={handleGoToDefinition}
+                          effectiveTheme={effectiveTheme}
+                          settings={settings}
+                        />
+                      </div>
+                    )}
+                    {markdownViewMode !== 'code' && (
+                      <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                        <MarkdownPreview
+                          file={activeFile}
+                          content={activeFile.content || ''}
+                          allFiles={displayedFiles}
+                          onOpenFile={handleSelectTab}
+                          language={language}
+                          isDark={isDark}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
               ) : (
                 <CodeEditor
                   ref={editorRef}
@@ -2775,6 +2896,25 @@ export default function App() {
         settings={settings}
         onUpdateSettings={(patch) => setSettings((s) => ({ ...s, ...patch }))}
         onResetSettings={() => setSettings(DEFAULT_SETTINGS)}
+        onOpenSnippetsManager={() => setIsSnippetsOpen(true)}
+        isDark={isDark}
+      />
+
+      {/* User Snippets Manager Modal */}
+      <SnippetsManagerModal
+        isOpen={isSnippetsOpen}
+        onClose={() => setIsSnippetsOpen(false)}
+        hasActiveEditableFile={Boolean(
+          activeFile && (activeFile.kind === 'text' || isCurrentFileSvgCode)
+        )}
+        onInsertSnippet={(body) => {
+          const parsed = parseSnippetText(body);
+          editorRef.current?.insertText(
+            parsed.text,
+            parsed.cursorOffset - parsed.text.length
+          );
+        }}
+        language={language}
         isDark={isDark}
       />
 

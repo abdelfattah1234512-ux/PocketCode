@@ -15,6 +15,7 @@ import {
 } from '../data/cssData';
 import { JS_ITEMS } from '../data/jsData';
 import { CODE_SNIPPETS } from './snippets';
+import { loadUserSnippets, userSnippetsToCompletionItems } from './userSnippets';
 import { expandEmmet } from './emmet';
 import { ProjectFile } from '../types/editor';
 import {
@@ -23,7 +24,7 @@ import {
   getRelativeProjectPathCandidates,
 } from './projectSymbols';
 
-export type LanguageMode = 'html' | 'css' | 'js';
+export type LanguageMode = 'html' | 'css' | 'js' | 'markdown';
 
 export interface AutocompleteSuggestion extends CompletionItemData {
   score: number;
@@ -57,6 +58,7 @@ export type SubMode =
   | 'css-selector'
   | 'js'
   | 'js-selector'
+  | 'markdown'
   | 'emmet-or-snippet';
 
 const USAGE_STORAGE_KEY = 'pocketcode_usage_frequencies';
@@ -164,6 +166,10 @@ export function detectContext(context: AutocompleteContext): {
 
   if (language === 'js') {
     return detectJsContext(lineBefore);
+  }
+
+  if (language === 'markdown') {
+    return { subMode: 'markdown', query: getWordAtCursor(lineBefore) };
   }
 
   // Pure HTML mode
@@ -468,6 +474,16 @@ export function getSuggestions(context: AutocompleteContext): AutocompleteSugges
 
   let pool: CompletionItemData[] = [];
 
+  const userSnippetItems = userSnippetsToCompletionItems(
+    loadUserSnippets(),
+    context.language
+  );
+
+  if (subMode === 'markdown') {
+    if (userSnippetItems.length === 0) return [];
+    return rankAndFilter(userSnippetItems, query, usageFreqs, maxItems);
+  }
+
   if (subMode === 'html-close-tag') {
     const openTags = findOpenHtmlTags(fullTextBefore);
     if (openTags.length > 0) {
@@ -487,7 +503,7 @@ export function getSuggestions(context: AutocompleteContext): AutocompleteSugges
     }
     pool = HTML_TAGS.map((t) => ({ ...t, label: `${t.label}>`, snippet: `${t.label}>` }));
   } else if (subMode === 'html-tag') {
-    pool = [...HTML_TAGS, ...CODE_SNIPPETS.html];
+    pool = [...HTML_TAGS, ...CODE_SNIPPETS.html, ...userSnippetItems];
   } else if (subMode === 'html-attr') {
     const tagSpecific = activeTag ? HTML_TAG_ATTRIBUTES[activeTag] : undefined;
     if (tagSpecific) {
@@ -569,7 +585,7 @@ export function getSuggestions(context: AutocompleteContext): AutocompleteSugges
       pool = CSS_PSEUDO_SELECTORS;
     }
   } else if (subMode === 'css-prop') {
-    pool = [...CSS_PROPERTIES, ...CODE_SNIPPETS.css, ...CSS_AT_RULES];
+    pool = [...CSS_PROPERTIES, ...CODE_SNIPPETS.css, ...userSnippetItems, ...CSS_AT_RULES];
   } else if (subMode === 'css-val') {
     const propVals = activeProp && CSS_VALUES[activeProp] ? CSS_VALUES[activeProp] : [];
     const COLOR_CAPABLE_PROPS = new Set([
@@ -655,10 +671,10 @@ export function getSuggestions(context: AutocompleteContext): AutocompleteSugges
         popularity: 85,
         detail: 'Local identifier',
       }));
-    pool = [...localItems, ...JS_ITEMS, ...CODE_SNIPPETS.js];
+    pool = [...localItems, ...JS_ITEMS, ...CODE_SNIPPETS.js, ...userSnippetItems];
   } else {
     // emmet-or-snippet in HTML body
-    pool = [...HTML_TAGS, ...CODE_SNIPPETS.html];
+    pool = [...HTML_TAGS, ...CODE_SNIPPETS.html, ...userSnippetItems];
 
     const emmetExpanded = expandEmmet(query);
     if (emmetExpanded) {

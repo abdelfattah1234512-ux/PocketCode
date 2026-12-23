@@ -16,6 +16,7 @@ interface SettingsModalProps {
   settings: EditorSettings;
   onUpdateSettings: (patch: Partial<EditorSettings>) => void;
   onResetSettings: () => void;
+  onOpenSnippetsManager?: () => void;
   isDark: boolean;
 }
 
@@ -25,6 +26,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onUpdateSettings,
   onResetSettings,
+  onOpenSnippetsManager,
   isDark,
 }) => {
   const lang: UILanguage = settings.language || 'en';
@@ -392,6 +394,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               checked={settings.showAccessoryBar}
               onChange={(showAccessoryBar) => onUpdateSettings({ showAccessoryBar })}
             />
+            {onOpenSnippetsManager && (
+              <div
+                className={`min-h-[52px] px-3 py-2.5 rounded-xl border flex items-center justify-between gap-3 ${
+                  isDark
+                    ? 'bg-neutral-800/50 border-neutral-800'
+                    : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold">
+                    {lang === 'ar' ? 'مقاطع الكود المخصصة (User Snippets)' : 'Custom User Snippets'}
+                  </div>
+                  <div className={`text-[11px] ${isDark ? 'text-neutral-400' : 'text-slate-600'}`}>
+                    {lang === 'ar'
+                      ? 'أنشئ اختصاراتك الخاصة مع دعم $1 و $2 و $0 واستيراد/تصدير JSON'
+                      : 'Create reusable code triggers with $1, $2, $0 stops and JSON backup'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenSnippetsManager();
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shrink-0 transition"
+                >
+                  {lang === 'ar' ? 'إدارة' : 'Manage'}
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Optional AI Assistant (OFF by default) */}

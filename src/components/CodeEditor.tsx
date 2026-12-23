@@ -236,6 +236,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           return javascript({ jsx: true, typescript: true });
         case 'json':
           return javascript();
+        case 'markdown':
+          return [];
         case 'js':
         default:
           return javascript({ jsx: true, typescript: true });
@@ -393,7 +395,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       const completionSource = createPocketCodeCompletionSource({
         getLanguage: () => {
           const lang = latestRef.current.file.language;
-          return lang === 'css' ? 'css' : lang === 'html' ? 'html' : 'js';
+          return lang === 'css'
+            ? 'css'
+            : lang === 'html'
+            ? 'html'
+            : lang === 'markdown'
+            ? 'markdown'
+            : 'js';
         },
         getFiles: () => latestRef.current.allFiles,
         getCurrentFilePath: () =>

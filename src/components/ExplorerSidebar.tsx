@@ -493,6 +493,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     if (ext === 'json') {
       return <FileCode className="w-4 h-4 text-yellow-500 shrink-0" />;
     }
+    if (ext === 'md' || ext === 'markdown' || ext === 'mdx') {
+      return <FileText className="w-4 h-4 text-cyan-400 shrink-0" />;
+    }
     return <FileText className="w-4 h-4 text-slate-400 shrink-0" />;
   };
 

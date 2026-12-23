@@ -451,6 +451,41 @@ function extractJsonSymbols(sample: string): DocumentSymbol[] {
   return symbols;
 }
 
+function extractMarkdownSymbols(content: string): DocumentSymbol[] {
+  const symbols: DocumentSymbol[] = [];
+  const lines = content.split(/\r?\n/);
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fenceMatch[1][0];
+        fenceLen = fenceMatch[1].length;
+      } else if (fenceMatch[1][0] === fenceChar && fenceMatch[1].length >= fenceLen) {
+        inFence = false;
+      }
+      continue;
+    }
+    if (inFence) continue;
+    const hMatch = line.match(/^ {0,3}(#{1,6})\s+(.+?)(?:\s+#+\s*)?$/);
+    if (hMatch) {
+      symbols.push({
+        name: hMatch[2].trim(),
+        kind: 'heading',
+        line: i + 1,
+        column: 1,
+        detail: `H${hMatch[1].length}`,
+      });
+    }
+  }
+  return symbols;
+}
+
 /**
  * Extracts outline symbols from a document for Go to Symbol and Breadcrumbs.
  */
@@ -468,6 +503,8 @@ export function extractDocumentSymbols(
       return extractHtmlSymbols(sample);
     case 'json':
       return extractJsonSymbols(sample);
+    case 'markdown':
+      return extractMarkdownSymbols(sample);
     case 'js':
     case 'jsx':
     case 'tsx':
