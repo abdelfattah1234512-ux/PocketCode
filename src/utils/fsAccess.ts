@@ -4,7 +4,14 @@
  */
 
 import { ProjectFile, detectLanguageFromName } from '../types/editor';
-import { isImageFile, normalizePath, getBaseName, sanitizeFolderName } from './pathUtils';
+import {
+  detectFileKind,
+  isBinaryFileKind,
+  getMediaMimeType,
+  normalizePath,
+  getBaseName,
+  sanitizeFolderName,
+} from './pathUtils';
 
 export const WORKSPACE_ROOT_HANDLE_KEY = '__workspace_root__';
 
@@ -51,22 +58,22 @@ async function readDirectoryRecursive(
     } else if (entry.kind === 'file') {
       if (IGNORED_FILES.has(name) || name.startsWith('.')) continue;
       const fileObj: File = await entry.getFile();
-      // Skip oversized binaries > 15MB to protect IDB memory
-      if (fileObj.size > 15 * 1024 * 1024) continue;
+      // Skip oversized binaries > 50MB to protect IDB memory
+      if (fileObj.size > 50 * 1024 * 1024) continue;
 
       const relPath = normalizePath(prefix ? `${prefix}/${name}` : name);
-      const isImg = isImageFile(name);
+      const kind = detectFileKind(name);
       const id = `fs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-      if (isImg) {
+      if (isBinaryFileKind(kind)) {
         collected.push({
           id,
           projectId,
           path: relPath,
           name: getBaseName(relPath),
-          kind: 'image',
+          kind,
           blob: fileObj,
-          mime: fileObj.type || 'image/png',
+          mime: fileObj.type || getMediaMimeType(name),
           size: fileObj.size,
           updatedAt: fileObj.lastModified || Date.now(),
         });

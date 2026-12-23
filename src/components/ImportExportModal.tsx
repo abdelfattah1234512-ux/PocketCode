@@ -338,8 +338,8 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
                 </p>
                 <p className={`text-[11px] mb-3 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                   {isAr
-                    ? 'يدعم HTML, CSS, JS, React (.jsx/.tsx), JSON, الصور وملفات .zip'
-                    : 'Supports HTML, CSS, JS, React (.jsx/.tsx), JSON, PNG, JPG, WebP, GIF, SVG, and .zip'}
+                    ? 'يدعم HTML, CSS, JS, React (.jsx/.tsx), JSON, الصور, الصوت والفيديو (MP3/WAV/OGG/MP4/WebM) وملفات .zip'
+                    : 'Supports HTML, CSS, JS, React (.jsx/.tsx), JSON, images, audio/video (MP3, WAV, OGG, MP4, WebM), and .zip'}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   {/* Single / Multiple Files & Images Input */}
@@ -347,7 +347,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept=".html,.css,.js,.jsx,.tsx,.ts,.json,.svg,.txt,.png,.jpg,.jpeg,.webp,.gif,.ico"
+                    accept=".html,.css,.js,.jsx,.tsx,.ts,.json,.svg,.txt,.png,.jpg,.jpeg,.webp,.gif,.ico,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus,.weba,.mp4,.webm,.mov,.ogv,.m4v,.mkv"
                     onChange={(e) => {
                       if (e.target.files && e.target.files.length > 0) {
                         processFiles(e.target.files);

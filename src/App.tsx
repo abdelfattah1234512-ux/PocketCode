@@ -8,8 +8,10 @@ import type { User } from 'firebase/auth';
 import { Header, CloudAccountUser, CloudSyncStatus } from './components/Header';
 import { ExplorerSidebar } from './components/ExplorerSidebar';
 import { FileTabs } from './components/FileTabs';
+import { BreadcrumbsBar } from './components/BreadcrumbsBar';
 import { CodeEditor, CodeEditorHandle } from './components/CodeEditor';
 import { ImageViewer } from './components/ImageViewer';
+import { MediaViewer } from './components/MediaViewer';
 import { LivePreviewPanel } from './components/LivePreviewPanel';
 import { PreviewDrawer } from './components/PreviewDrawer';
 import { FindReplaceModal } from './components/FindReplaceModal';
@@ -24,14 +26,23 @@ import { ConfirmDialogModal } from './components/ConfirmDialogModal';
 import { AiAssistantModal } from './components/AiAssistantModal';
 import type { AutocompleteSuggestion } from './utils/autocompleteEngine';
 import {
+  DocumentSymbol,
+  extractDocumentSymbols,
+  resolveDefinition,
+} from './utils/codeNavigation';
+import {
   Project,
   ProjectFile,
+  FileKind,
   EditorSettings,
   UILanguage,
   LearningExercise,
   LearningProgress,
   ExerciseCheckResult,
+  detectFileKind,
   detectLanguageFromName,
+  isBinaryFileKind,
+  getMediaMimeType,
   formatBytes,
   resolveEffectiveTheme,
 } from './types/editor';
@@ -62,7 +73,6 @@ import {
   normalizePath,
   getBaseName,
   getParentPath,
-  isImageFile,
 } from './utils/pathUtils';
 import { warmImageDataUrls } from './utils/previewRewriter';
 import { validateCode, ValidationResult } from './utils/codeValidator';
@@ -97,6 +107,7 @@ import {
   reconcileSavedDirtyMarkers,
 } from './utils/editorPerformance';
 import {
+  classifyAuthError,
   signInWithGoogle,
   signOutUser,
   subscribeAuthState,
@@ -159,6 +170,8 @@ export default function App() {
   const cloudUserRef = useRef<User | null>(null);
   cloudUserRef.current = firebaseUser;
   const cloudSyncedUidRef = useRef<string | null>(null);
+  const cloudSyncInFlightRef = useRef<{ uid: string; promise: Promise<void> } | null>(null);
+  const manualSignInActiveRef = useRef(false);
 
   // Learning Mode Sandbox state (isolated from user's own projects)
   const [learnProgress, setLearnProgress] = useState<LearningProgress>(DEFAULT_LEARNING_PROGRESS);
@@ -187,8 +200,16 @@ export default function App() {
   const [isProjectSearchOpen, setIsProjectSearchOpen] = useState(false);
   const [paletteState, setPaletteState] = useState<{
     isOpen: boolean;
-    mode: 'command' | 'quick-open' | 'goto-line';
+    mode: 'command' | 'quick-open' | 'goto-line' | 'symbol';
   }>({ isOpen: false, mode: 'command' });
+  const [activeSymbols, setActiveSymbols] = useState<DocumentSymbol[]>([]);
+  const navigationActionsRef = useRef<{
+    openGoToSymbol: () => void;
+    goToDefinition: () => void;
+  }>({
+    openGoToSymbol: () => {},
+    goToDefinition: () => {},
+  });
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isErrorFinderOpen, setIsErrorFinderOpen] = useState(false);
@@ -200,7 +221,11 @@ export default function App() {
     problemMessage?: string;
     targetFileId?: string;
   }>({ isOpen: false, mode: 'explain' });
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<{
+    message: string;
+    variant: 'success' | 'error' | 'warning';
+  } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Pending jump coordinates after opening another file from search/problems
   const pendingJumpRef = useRef<{ fileId: string; line: number; column?: number } | null>(null);
@@ -238,10 +263,22 @@ export default function App() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage((cur) => (cur === msg ? null : cur)), 2200);
-  }, []);
+  const showToast = useCallback(
+    (
+      msg: string,
+      options?: { variant?: 'success' | 'error' | 'warning'; durationMs?: number }
+    ) => {
+      const variant = options?.variant || 'success';
+      const durationMs = options?.durationMs ?? (variant === 'success' ? 2200 : 6000);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToastState({ message: msg, variant });
+      toastTimerRef.current = setTimeout(() => {
+        toastTimerRef.current = null;
+        setToastState((cur) => (cur?.message === msg ? null : cur));
+      }, durationMs);
+    },
+    []
+  );
 
   const language: UILanguage = settings.language || 'en';
   const isRtl = isRtlLanguage(language);
@@ -363,12 +400,17 @@ export default function App() {
     }
   }, [settings, isDark, isInitialized, isRtl, language]);
 
-  // 4. Listen to Firebase Google Auth state & perform bidirectional cloud sync
+  // 4. Listen to Firebase Google Auth state & perform bidirectional cloud sync (deduplicated)
   useEffect(() => {
     return subscribeAuthState((user) => {
       setFirebaseUser(user);
       if (!user) {
         cloudSyncedUidRef.current = null;
+        cloudSyncInFlightRef.current = null;
+        if (cloudSettingsTimerRef.current) {
+          clearTimeout(cloudSettingsTimerRef.current);
+          cloudSettingsTimerRef.current = null;
+        }
         setCloudSyncStatus('idle');
       }
     });
@@ -380,71 +422,151 @@ export default function App() {
         setCloudSyncStatus('error');
         return;
       }
-      setCloudSyncStatus('syncing');
-      try {
-        const merged = await syncAndMergeWorkspaceOnLogin(user, {
-          projects: projectsRef.current,
-          activeProjectId: activeProjectIdRef.current,
-          activeFiles: filesRef.current,
-          settings: settingsRef.current,
-          learningProgress: learnProgressRef.current,
-        });
-        cloudSyncedUidRef.current = user.uid;
-        setProjects(merged.projects);
-        setActiveProjectId(merged.activeProjectId);
-        localStorage.setItem('pocketcode_active_project_id', merged.activeProjectId);
-        setFiles(merged.activeFiles);
-        setSettings(merged.settings);
-        setLearnProgress(merged.learningProgress);
 
-        const visible = merged.activeFiles.filter((f) => f.name !== '.keep');
-        const visibleIds = visible.map((f) => f.id);
-        setOpenFileIds(visibleIds);
-        if (!activeFileIdRef.current || !visibleIds.includes(activeFileIdRef.current)) {
-          const idxFile = visible.find((f) => f.name === 'index.html');
-          setActiveFileId(idxFile ? idxFile.id : visibleIds[0] || null);
+      if (cloudSyncInFlightRef.current && cloudSyncInFlightRef.current.uid === user.uid) {
+        await cloudSyncInFlightRef.current.promise;
+        if (showSuccessToast && cloudSyncedUidRef.current === user.uid) {
+          showToast(t(settingsRef.current.language || 'en', 'cloudSignedInToast'));
         }
-        warmImageDataUrls(merged.activeFiles);
-        setCloudSyncStatus('synced');
-        if (showSuccessToast) {
-          showToast(t(merged.settings.language || 'en', 'cloudSignedInToast'));
-        }
-      } catch (err) {
-        console.error('Cloud workspace sync failed:', err);
-        setCloudSyncStatus('error');
+        return;
       }
+
+      setCloudSyncStatus('syncing');
+      const task = (async () => {
+        try {
+          editorRef.current?.flush();
+          const prevActiveProjId = activeProjectIdRef.current;
+          const liveLocalFiles = overlayLiveFiles(filesRef.current, pendingContentRef.current);
+          const merged = await syncAndMergeWorkspaceOnLogin(user, {
+            projects: projectsRef.current,
+            activeProjectId: prevActiveProjId,
+            activeFiles: liveLocalFiles,
+            settings: settingsRef.current,
+            learningProgress: learnProgressRef.current,
+          });
+          cloudSyncedUidRef.current = user.uid;
+          setProjects(merged.projects);
+          setActiveProjectId(merged.activeProjectId);
+          localStorage.setItem('pocketcode_active_project_id', merged.activeProjectId);
+
+          const nextFiles =
+            merged.activeProjectId === prevActiveProjId
+              ? overlayLiveFiles(merged.activeFiles, pendingContentRef.current)
+              : merged.activeFiles;
+          setFiles(nextFiles);
+          setSettings(merged.settings);
+          setLearnProgress(merged.learningProgress);
+
+          const visible = nextFiles.filter((f) => f.name !== '.keep');
+          const visibleIds = visible.map((f) => f.id);
+          setOpenFileIds(visibleIds);
+          if (!activeFileIdRef.current || !visibleIds.includes(activeFileIdRef.current)) {
+            const idxFile = visible.find((f) => f.name === 'index.html');
+            setActiveFileId(idxFile ? idxFile.id : visibleIds[0] || null);
+          }
+
+          if (merged.activeProjectId !== prevActiveProjId) {
+            const idxHtml =
+              visible.find((f) => f.name.toLowerCase() === 'index.html') ||
+              visible.find((f) => (f.path || f.name).toLowerCase().endsWith('.html'));
+            if (idxHtml) setEntryHtmlPath(idxHtml.path || idxHtml.name);
+
+            const handleRec = await getFolderHandle(merged.activeProjectId);
+            if (handleRec) {
+              linkedDirHandleRef.current = handleRec.handle;
+              setLinkedFolderName(handleRec.folderName);
+            } else {
+              linkedDirHandleRef.current = null;
+              setLinkedFolderName(null);
+            }
+          }
+
+          warmImageDataUrls(nextFiles);
+          setCloudSyncStatus('synced');
+          if (showSuccessToast) {
+            showToast(t(merged.settings.language || 'en', 'cloudSignedInToast'));
+          }
+        } catch (err) {
+          console.error('Cloud workspace sync failed:', err);
+          setCloudSyncStatus('error');
+          if (showSuccessToast) {
+            showToast(t(settingsRef.current.language || 'en', 'cloudError'), {
+              variant: 'warning',
+            });
+          }
+        } finally {
+          if (cloudSyncInFlightRef.current?.uid === user.uid) {
+            cloudSyncInFlightRef.current = null;
+          }
+        }
+      })();
+
+      cloudSyncInFlightRef.current = { uid: user.uid, promise: task };
+      await task;
     },
     [showToast]
   );
 
   useEffect(() => {
     if (!isInitialized || !firebaseUser) return;
+    if (manualSignInActiveRef.current) return;
     if (cloudSyncedUidRef.current === firebaseUser.uid) return;
     runCloudWorkspaceSync(firebaseUser, false);
   }, [isInitialized, firebaseUser, runCloudWorkspaceSync]);
 
   const handleSignInGoogle = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast(t(language, 'authOfflineError'), { variant: 'warning' });
+      return;
+    }
     setIsAuthBusy(true);
+    manualSignInActiveRef.current = true;
     try {
       const signedInUser = await signInWithGoogle();
+      setFirebaseUser(signedInUser);
       if (isInitialized) {
         await runCloudWorkspaceSync(signedInUser, true);
       }
     } catch (err: any) {
-      const code = err?.code || '';
-      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+      const kind = classifyAuthError(err);
+      if (kind !== 'silent') {
         console.error('Google sign-in failed:', err);
-        showToast(t(language, 'cloudError'));
+        if (kind === 'offline') {
+          showToast(t(language, 'authOfflineError'), { variant: 'warning' });
+        } else if (kind === 'popup-blocked') {
+          showToast(t(language, 'authPopupBlockedError'), { variant: 'error' });
+        } else if (kind === 'unauthorized-domain') {
+          const host = typeof window !== 'undefined' ? window.location.hostname : '';
+          showToast(`${t(language, 'authUnauthorizedDomainError')} ${host}`, {
+            variant: 'error',
+            durationMs: 8000,
+          });
+        } else if (kind === 'unsupported-env') {
+          showToast(t(language, 'authUnsupportedEnvError'), {
+            variant: 'error',
+            durationMs: 8000,
+          });
+        } else if (kind === 'network') {
+          showToast(t(language, 'authNetworkError'), { variant: 'warning' });
+        } else {
+          showToast(t(language, 'authGenericError'), { variant: 'error' });
+        }
       }
     } finally {
+      manualSignInActiveRef.current = false;
       setIsAuthBusy(false);
     }
   }, [isInitialized, runCloudWorkspaceSync, showToast, language]);
 
   const handleSignOutGoogle = useCallback(async () => {
+    if (cloudSettingsTimerRef.current) {
+      clearTimeout(cloudSettingsTimerRef.current);
+      cloudSettingsTimerRef.current = null;
+    }
     try {
       await signOutUser();
       cloudSyncedUidRef.current = null;
+      cloudSyncInFlightRef.current = null;
       setCloudSyncStatus('idle');
       showToast(t(language, 'cloudSignedOutToast'));
     } catch (err) {
@@ -583,9 +705,16 @@ export default function App() {
       setIsSaving(false);
 
       const user = cloudUserRef.current;
-      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+      const activeProj = activeProjectRef.current;
+      const projDirtyFiles = dirtyFiles.filter((f) => f.projectId === activeProj.id);
+      if (
+        user &&
+        cloudSyncedUidRef.current === user.uid &&
+        projDirtyFiles.length > 0 &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
         setCloudSyncStatus('syncing');
-        syncCloudFiles(user.uid, activeProjectRef.current, dirtyFiles)
+        syncCloudFiles(user.uid, activeProj, projDirtyFiles)
           .then(() => setCloudSyncStatus('synced'))
           .catch(() => setCloudSyncStatus('error'));
       }
@@ -809,6 +938,16 @@ export default function App() {
         setPaletteState({ isOpen: true, mode: 'goto-line' });
         return;
       }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        navigationActionsRef.current.openGoToSymbol();
+        return;
+      }
+      if (e.key === 'F12') {
+        e.preventDefault();
+        navigationActionsRef.current.goToDefinition();
+        return;
+      }
       if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         flushAndPersistNow();
@@ -1012,9 +1151,11 @@ export default function App() {
       const visible = projFiles.filter((f) => f.name !== '.keep');
       const fileIds = visible.map((f) => f.id);
       setOpenFileIds(fileIds);
-      const indexFile = visible.find((f) => f.name === 'index.html');
+      const indexFile =
+        visible.find((f) => f.name.toLowerCase() === 'index.html') ||
+        visible.find((f) => (f.path || f.name).toLowerCase().endsWith('.html'));
       setActiveFileId(indexFile ? indexFile.id : fileIds[0] || null);
-      if (indexFile) setEntryHtmlPath(indexFile.path || indexFile.name);
+      setEntryHtmlPath(indexFile ? indexFile.path || indexFile.name : 'index.html');
 
       const handleRec = await getFolderHandle(projectId);
       if (handleRec) {
@@ -1027,7 +1168,11 @@ export default function App() {
 
       warmImageDataUrls(projFiles);
       const user = cloudUserRef.current;
-      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+      if (
+        user &&
+        cloudSyncedUidRef.current === user.uid &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
         syncCloudActiveProjectAndSettings(user.uid, { activeProjectId: projectId }).catch(() => {});
       }
     } catch (err) {
@@ -1140,20 +1285,24 @@ export default function App() {
 
   const handleRenameProject = async (projectId: string, newName: string) => {
     try {
-      await renameProject(projectId, newName);
+      const trimmed = newName.trim();
+      if (!trimmed) return;
+      const existingProj = projectsRef.current.find((p) => p.id === projectId);
+      await renameProject(projectId, trimmed);
       const now = Date.now();
-      let updatedProj: Project | undefined;
+      const updatedProj: Project | undefined = existingProj
+        ? { ...existingProj, name: trimmed, updatedAt: now }
+        : undefined;
       setProjects((prev) =>
-        prev.map((p) => {
-          if (p.id === projectId) {
-            updatedProj = { ...p, name: newName.trim(), updatedAt: now };
-            return updatedProj;
-          }
-          return p;
-        })
+        prev.map((p) => (p.id === projectId ? { ...p, name: trimmed, updatedAt: now } : p))
       );
       const user = cloudUserRef.current;
-      if (user && updatedProj && (typeof navigator === 'undefined' || navigator.onLine)) {
+      if (
+        user &&
+        updatedProj &&
+        cloudSyncedUidRef.current === user.uid &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
         syncCloudProjectMeta(user.uid, updatedProj).catch(() => {});
       }
     } catch (err) {
@@ -1189,16 +1338,36 @@ export default function App() {
   const handleDeleteProject = async (projectId: string) => {
     if (projects.length <= 1) return;
     try {
+      const deletingActive = projectId === activeProjectId;
+      if (deletingActive) {
+        if (saveTimeoutRef.current) {
+          clearTimeout(saveTimeoutRef.current);
+          saveTimeoutRef.current = null;
+        }
+        for (const f of filesRef.current) {
+          if (f.projectId === projectId) {
+            dirtyIdsRef.current.delete(f.id);
+            pendingContentRef.current.delete(f.id);
+          }
+        }
+        setUnsavedFileIds(new Set(dirtyIdsRef.current));
+      }
+
       await deleteProject(projectId);
       await clearFolderHandle(projectId);
       const user = cloudUserRef.current;
-      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+      if (
+        user &&
+        cloudSyncedUidRef.current === user.uid &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
         deleteCloudProject(user.uid, projectId).catch(() => {});
       }
       const remaining = projects.filter((p) => p.id !== projectId);
       setProjects(remaining);
-      const nextProj = remaining[0];
-      await handleSelectProject(nextProj.id);
+      if (deletingActive && remaining[0]) {
+        await handleSelectProject(remaining[0].id);
+      }
     } catch (err) {
       console.error('Error deleting project:', err);
     }
@@ -1417,12 +1586,13 @@ export default function App() {
   // --- File & Folder Operations ---
   const handleCreateFile = async (
     targetPath: string,
-    kind: 'text' | 'image',
+    kind: FileKind,
     initialContent?: string,
     blob?: Blob
   ) => {
     const cleanPath = normalizePath(targetPath);
     const baseName = getBaseName(cleanPath);
+    const isBinary = isBinaryFileKind(kind);
 
     const defaultContent =
       initialContent !== undefined
@@ -1442,18 +1612,22 @@ export default function App() {
       name: baseName,
       kind,
       content: kind === 'text' ? defaultContent : undefined,
-      blob: kind === 'image' ? blob : undefined,
-      size: kind === 'image' && blob ? blob.size : defaultContent.length,
+      blob: isBinary ? blob : undefined,
+      mime: isBinary ? getMediaMimeType(baseName) : undefined,
+      size: isBinary && blob ? blob.size : defaultContent.length,
       updatedAt: Date.now(),
       language: detectLanguageFromName(baseName),
     };
 
-    const nextFiles = [...files, newFile];
-    setFiles(nextFiles);
+    setFiles((prev) => [...prev, newFile]);
     await saveFile(newFile);
 
     const user = cloudUserRef.current;
-    if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+    if (
+      user &&
+      cloudSyncedUidRef.current === user.uid &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
       syncCloudFiles(user.uid, activeProjectRef.current, [newFile]).catch(() => {});
     }
 
@@ -1474,37 +1648,35 @@ export default function App() {
   };
 
   const handleRenameFile = async (fileId: string, newPath: string) => {
-    const oldFile = files.find((f) => f.id === fileId);
+    const oldFile = filesRef.current.find((f) => f.id === fileId);
+    if (!oldFile) return;
     const cleanPath = normalizePath(newPath);
     const baseName = getBaseName(cleanPath);
-    let renamedFile: ProjectFile | undefined;
+    const pendingContent = pendingContentRef.current.get(fileId);
+    const updated: ProjectFile = {
+      ...oldFile,
+      path: cleanPath,
+      name: baseName,
+      content: pendingContent !== undefined ? pendingContent : oldFile.content,
+      size: pendingContent !== undefined ? pendingContent.length : oldFile.size,
+      language: detectLanguageFromName(baseName),
+      updatedAt: Date.now(),
+    };
 
-    setFiles((prev) =>
-      prev.map((f) => {
-        if (f.id === fileId) {
-          const updated: ProjectFile = {
-            ...f,
-            path: cleanPath,
-            name: baseName,
-            language: detectLanguageFromName(baseName),
-            updatedAt: Date.now(),
-          };
-          renamedFile = updated;
-          saveFile(updated);
-          if (linkedDirHandleRef.current) {
-            if (oldFile) {
-              deletePathFromDirectory(linkedDirHandleRef.current, oldFile.path || oldFile.name).catch(() => {});
-            }
-            writeFileToDirectory(linkedDirHandleRef.current, updated).catch(() => {});
-          }
-          return updated;
-        }
-        return f;
-      })
-    );
+    setFiles((prev) => prev.map((f) => (f.id === fileId ? updated : f)));
+    await saveFile(updated);
+
+    if (linkedDirHandleRef.current) {
+      deletePathFromDirectory(linkedDirHandleRef.current, oldFile.path || oldFile.name).catch(() => {});
+      writeFileToDirectory(linkedDirHandleRef.current, updated).catch(() => {});
+    }
     const user = cloudUserRef.current;
-    if (user && renamedFile && (typeof navigator === 'undefined' || navigator.onLine)) {
-      syncCloudFiles(user.uid, activeProjectRef.current, [renamedFile]).catch(() => {});
+    if (
+      user &&
+      cloudSyncedUidRef.current === user.uid &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
+      syncCloudFiles(user.uid, activeProjectRef.current, [updated]).catch(() => {});
     }
   };
 
@@ -1581,27 +1753,35 @@ export default function App() {
   };
 
   const handleDuplicateFile = async (fileId: string) => {
-    const original = files.find((f) => f.id === fileId);
+    const original = filesRef.current.find((f) => f.id === fileId);
     if (!original) return;
 
-    const ext = original.name.includes('.') ? `.${original.name.split('.').pop()}` : '';
-    const nameWithoutExt = original.name.replace(new RegExp(`${ext}$`), '');
+    const dotIdx = original.name.lastIndexOf('.');
+    const ext = dotIdx > 0 ? original.name.slice(dotIdx) : '';
+    const nameWithoutExt = dotIdx > 0 ? original.name.slice(0, dotIdx) : original.name;
     const newName = `${nameWithoutExt}-copy${ext}`;
     const parentFolder = getParentPath(original.path || original.name);
     const newPath = parentFolder ? `${parentFolder}/${newName}` : newName;
+    const pendingContent = pendingContentRef.current.get(fileId);
 
     const duplicated: ProjectFile = {
       ...original,
       id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       path: newPath,
       name: newName,
+      content: pendingContent !== undefined ? pendingContent : original.content,
+      size: pendingContent !== undefined ? pendingContent.length : original.size,
       updatedAt: Date.now(),
     };
 
     setFiles((prev) => [...prev, duplicated]);
     await saveFile(duplicated);
     const user = cloudUserRef.current;
-    if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+    if (
+      user &&
+      cloudSyncedUidRef.current === user.uid &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
       syncCloudFiles(user.uid, activeProjectRef.current, [duplicated]).catch(() => {});
     }
     if (linkedDirHandleRef.current) {
@@ -1681,16 +1861,28 @@ export default function App() {
   };
 
   const processSingleUpload = async (item: PendingUploadItem, resolution: 'overwrite' | 'rename') => {
-    const isImage = isImageFile(item.file.name);
+    const kind = detectFileKind(item.file.name);
+    const isBinary = isBinaryFileKind(kind);
     let finalPath = item.targetPath;
 
+    if (isBinary && item.file.size > 50 * 1024 * 1024) {
+      showToast(
+        language === 'ar'
+          ? 'حجم الملف يتجاوز 50 ميجابايت — تعذر حفظه داخل التطبيق.'
+          : 'File exceeds 50 MB limit — cannot be stored locally in the app.',
+        { variant: 'error' }
+      );
+      return;
+    }
+
     if (resolution === 'rename' && item.isDuplicate) {
-      const ext = item.file.name.includes('.') ? `.${item.file.name.split('.').pop()}` : '';
-      const base = item.file.name.replace(new RegExp(`${ext}$`), '');
+      const dotIdx = item.file.name.lastIndexOf('.');
+      const ext = dotIdx > 0 ? item.file.name.slice(dotIdx) : '';
+      const base = dotIdx > 0 ? item.file.name.slice(0, dotIdx) : item.file.name;
       const parent = getParentPath(item.targetPath);
       let count = 1;
       let candidate = parent ? `${parent}/${base}-${count}${ext}` : `${base}-${count}${ext}`;
-      while (files.some((f) => normalizePath(f.path || f.name) === candidate)) {
+      while (filesRef.current.some((f) => normalizePath(f.path || f.name) === candidate)) {
         count++;
         candidate = parent ? `${parent}/${base}-${count}${ext}` : `${base}-${count}${ext}`;
       }
@@ -1699,7 +1891,7 @@ export default function App() {
 
     const baseName = getBaseName(finalPath);
 
-    if (isImage) {
+    if (isBinary) {
       const newFile: ProjectFile = {
         id:
           item.existingFileId && resolution === 'overwrite'
@@ -1708,9 +1900,9 @@ export default function App() {
         projectId: activeProjectId,
         path: finalPath,
         name: baseName,
-        kind: 'image',
+        kind,
         blob: item.file,
-        mime: item.file.type || 'image/png',
+        mime: item.file.type || getMediaMimeType(baseName),
         size: item.file.size,
         updatedAt: Date.now(),
       };
@@ -1718,12 +1910,23 @@ export default function App() {
       setFiles((prev) => {
         const remaining = prev.filter((f) => f.id !== newFile.id);
         const next = [...remaining, newFile];
-        warmImageDataUrls(next);
+        if (kind === 'image' || item.file.size <= 15 * 1024 * 1024) {
+          warmImageDataUrls(next);
+        }
         return next;
       });
       await saveFile(newFile);
       if (linkedDirHandleRef.current) {
         writeFileToDirectory(linkedDirHandleRef.current, newFile).catch(() => {});
+      }
+
+      if ((kind === 'audio' || kind === 'video') && item.file.size > 15 * 1024 * 1024) {
+        showToast(
+          language === 'ar'
+            ? 'الملف أكبر من 15 ميجابايت: يعمل في مشغّل الوسائط وتبويب المعاينة المباشرة، وليس كـ Data URL مضمّن.'
+            : 'File > 15 MB: plays in Media Viewer and Live Chrome tab instead of inline srcdoc preview.',
+          { variant: 'warning' }
+        );
       }
 
       setOpenFileIds((prev) => (prev.includes(newFile.id) ? prev : [...prev, newFile.id]));
@@ -1833,6 +2036,40 @@ export default function App() {
       pendingJumpRef.current = { fileId, line, column };
       handleSelectTab(fileId);
     }
+  };
+
+  // Go to Symbol (Ctrl+Shift+O / Breadcrumbs click)
+  const openGoToSymbol = () => {
+    if (!activeFile || activeFile.kind !== 'text') return;
+    const liveContent = editorRef.current?.getContent() ?? activeFile.content ?? '';
+    setActiveSymbols(extractDocumentSymbols(liveContent, activeFile.language));
+    setPaletteState({ isOpen: true, mode: 'symbol' });
+  };
+
+  // Go to Definition (F12 / Command Palette)
+  const handleGoToDefinition = () => {
+    if (!activeFile || activeFile.kind !== 'text') return;
+    const liveContent = editorRef.current?.getContent() ?? activeFile.content ?? '';
+    const cursorOffset = editorRef.current?.getCursorOffset() ?? 0;
+    const target = resolveDefinition({
+      file: activeFile,
+      allFiles: displayedFiles,
+      content: liveContent,
+      cursorOffset,
+    });
+    if (!target) {
+      showToast(
+        language === 'ar' ? 'لم يتم العثور على تعريف لهذا العنصر' : 'No definition found',
+        { variant: 'warning' }
+      );
+      return;
+    }
+    handleJumpToLocation(target.fileId, target.line, target.column);
+  };
+
+  navigationActionsRef.current = {
+    openGoToSymbol,
+    goToDefinition: handleGoToDefinition,
   };
 
   // Cross-file replace handlers (external mutations must use replaceDocument + dirty-only saving)
@@ -1961,6 +2198,20 @@ export default function App() {
         action: () => setPaletteState({ isOpen: true, mode: 'goto-line' }),
       },
       {
+        id: 'cmd-goto-symbol',
+        label: language === 'ar' ? 'الانتقال إلى رمز في الملف...' : 'Go to Symbol in File...',
+        category: 'Navigation',
+        shortcut: 'Ctrl+Shift+O',
+        action: () => navigationActionsRef.current.openGoToSymbol(),
+      },
+      {
+        id: 'cmd-goto-definition',
+        label: language === 'ar' ? 'الانتقال إلى التعريف' : 'Go to Definition',
+        category: 'Navigation',
+        shortcut: 'F12',
+        action: () => navigationActionsRef.current.goToDefinition(),
+      },
+      {
         id: 'cmd-search-project',
         label: t(language, 'searchProject'),
         category: 'Search',
@@ -1990,6 +2241,41 @@ export default function App() {
         category: 'Editor',
         shortcut: 'Shift+Alt+↓',
         action: () => editorRef.current?.duplicateLine(),
+      },
+      {
+        id: 'cmd-duplicate-line-up',
+        label: language === 'ar' ? 'تكرار السطر للأعلى' : 'Duplicate Line Up',
+        category: 'Editor',
+        shortcut: 'Shift+Alt+↑',
+        action: () => editorRef.current?.duplicateLineUp(),
+      },
+      {
+        id: 'cmd-move-line-up',
+        label: language === 'ar' ? 'تحريك السطر للأعلى' : 'Move Line Up',
+        category: 'Editor',
+        shortcut: 'Alt+↑',
+        action: () => editorRef.current?.moveLineUp(),
+      },
+      {
+        id: 'cmd-move-line-down',
+        label: language === 'ar' ? 'تحريك السطر للأسفل' : 'Move Line Down',
+        category: 'Editor',
+        shortcut: 'Alt+↓',
+        action: () => editorRef.current?.moveLineDown(),
+      },
+      {
+        id: 'cmd-delete-line',
+        label: language === 'ar' ? 'حذف السطر' : 'Delete Line',
+        category: 'Editor',
+        shortcut: 'Ctrl+Shift+K',
+        action: () => editorRef.current?.deleteLine(),
+      },
+      {
+        id: 'cmd-select-line',
+        label: language === 'ar' ? 'تحديد السطر الحالي' : 'Select Line',
+        category: 'Editor',
+        shortcut: 'Ctrl+L',
+        action: () => editorRef.current?.selectLine(),
       },
       {
         id: 'cmd-comment',
@@ -2022,6 +2308,16 @@ export default function App() {
         label: `${t(language, 'wordWrap')} (${settings.wordWrap ? 'ON' : 'OFF'})`,
         category: 'View',
         action: () => setSettings((s) => ({ ...s, wordWrap: !s.wordWrap })),
+      },
+      {
+        id: 'cmd-toggle-sticky-scroll',
+        label:
+          language === 'ar'
+            ? `تثبيت النطاق أعلى الشاشة (${settings.stickyScroll !== false ? 'مفعّل' : 'موقوف'})`
+            : `Sticky Scroll (${settings.stickyScroll !== false ? 'ON' : 'OFF'})`,
+        category: 'View',
+        action: () =>
+          setSettings((s) => ({ ...s, stickyScroll: s.stickyScroll === false ? true : false })),
       },
       {
         id: 'cmd-toggle-language',
@@ -2130,6 +2426,7 @@ export default function App() {
       language,
       formatActiveDocument,
       settings.wordWrap,
+      settings.stickyScroll,
       settings.aiEnabled,
       settings.aiApiKey,
       handleOpenLiveChrome,
@@ -2223,7 +2520,7 @@ export default function App() {
       {/* Top Unified Controls, PWA Status & Extended Value Suggestions Bar */}
       <QuickAccessoryBar
         showBar={settings.showAccessoryBar}
-        hasEditableFile={Boolean(activeFile && (activeFile.kind !== 'image' || isCurrentFileSvgCode))}
+        hasEditableFile={Boolean(activeFile && (activeFile.kind === 'text' || isCurrentFileSvgCode))}
         isCollapsed={accessoryCollapsed}
         onToggleCollapse={() => setAccessoryCollapsed((v) => !v)}
         onInsertText={handleInsertText}
@@ -2314,6 +2611,16 @@ export default function App() {
             isDark={isDark}
           />
 
+          {activeFile && (
+            <BreadcrumbsBar
+              file={activeFile}
+              onOpenQuickOpen={() => setPaletteState({ isOpen: true, mode: 'quick-open' })}
+              onOpenGoToSymbol={openGoToSymbol}
+              isDark={isDark}
+              language={language}
+            />
+          )}
+
           <FindReplaceModal
             isOpen={isFindOpen}
             onClose={() => setIsFindOpen(false)}
@@ -2337,6 +2644,14 @@ export default function App() {
                   onEditAsCode={handleEditSvgAsCode}
                   onClose={() => handleCloseTab(activeFile.id)}
                 />
+              ) : activeFile.kind === 'audio' || activeFile.kind === 'video' ? (
+                <MediaViewer
+                  file={activeFile}
+                  allFiles={displayedFiles}
+                  onDeleteFile={handleDeleteFile}
+                  language={language}
+                  isDark={isDark}
+                />
               ) : (
                 <CodeEditor
                   ref={editorRef}
@@ -2348,6 +2663,7 @@ export default function App() {
                   file={activeFile}
                   allFiles={displayedFiles}
                   onChangeContent={handleContentChange}
+                  onGoToDefinition={handleGoToDefinition}
                   effectiveTheme={effectiveTheme}
                   settings={settings}
                 />
@@ -2365,10 +2681,31 @@ export default function App() {
           </div>
 
           {/* Toast Indicator */}
-          {toastMessage && (
-            <div className="absolute top-12 end-4 z-40 bg-emerald-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow-lg flex items-center gap-1.5 animate-in fade-in">
-              <Check className="w-3.5 h-3.5 shrink-0" />
-              <span>{toastMessage}</span>
+          {toastState && (
+            <div
+              role={toastState.variant === 'error' ? 'alert' : 'status'}
+              className={`absolute top-12 end-4 z-40 max-w-sm text-white text-xs font-semibold px-3 py-2 rounded-lg shadow-lg flex items-center gap-2 animate-in fade-in ${
+                toastState.variant === 'error'
+                  ? 'bg-rose-600'
+                  : toastState.variant === 'warning'
+                  ? 'bg-amber-600'
+                  : 'bg-emerald-600'
+              }`}
+            >
+              {toastState.variant === 'success' ? (
+                <Check className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="leading-snug">{toastState.message}</span>
+              <button
+                type="button"
+                onClick={() => setToastState(null)}
+                aria-label={t(language, 'dismiss')}
+                className="p-0.5 opacity-80 hover:opacity-100 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
         </main>
@@ -2413,8 +2750,10 @@ export default function App() {
         onClose={() => setPaletteState((s) => ({ ...s, isOpen: false }))}
         commands={commands}
         files={displayedFiles}
+        symbols={activeSymbols}
         onSelectFile={handleSelectTab}
         onGoToLine={(line) => editorRef.current?.goToLine(line)}
+        onGoToSymbol={(line, column) => editorRef.current?.goToLine(line, column || 1)}
         isDark={isDark}
       />
 

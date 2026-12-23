@@ -8,8 +8,18 @@ import {
   CornerDownLeft,
   X,
   Hash,
+  FunctionSquare,
+  Box,
+  Braces,
+  Palette,
+  Heading,
+  Code2,
+  Sparkles,
+  Music,
+  Film,
 } from 'lucide-react';
 import { ProjectFile } from '../types/editor';
+import { DocumentSymbol, DocumentSymbolKind } from '../utils/codeNavigation';
 
 export interface CommandPaletteItem {
   id: string;
@@ -21,13 +31,41 @@ export interface CommandPaletteItem {
 
 interface CommandPaletteModalProps {
   isOpen: boolean;
-  mode: 'command' | 'quick-open' | 'goto-line';
+  mode: 'command' | 'quick-open' | 'goto-line' | 'symbol';
   onClose: () => void;
   commands: CommandPaletteItem[];
   files: ProjectFile[];
+  symbols?: DocumentSymbol[];
   onSelectFile: (fileId: string) => void;
   onGoToLine: (line: number) => void;
+  onGoToSymbol?: (line: number, column?: number) => void;
   isDark: boolean;
+}
+
+function renderSymbolIcon(kind: DocumentSymbolKind) {
+  switch (kind) {
+    case 'function':
+    case 'method':
+      return <FunctionSquare className="w-4 h-4 text-purple-400 shrink-0" />;
+    case 'class':
+      return <Box className="w-4 h-4 text-amber-400 shrink-0" />;
+    case 'selector':
+      return <Palette className="w-4 h-4 text-sky-400 shrink-0" />;
+    case 'media':
+    case 'keyframe':
+      return <Sparkles className="w-4 h-4 text-pink-400 shrink-0" />;
+    case 'heading':
+      return <Heading className="w-4 h-4 text-orange-400 shrink-0" />;
+    case 'element':
+      return <Code2 className="w-4 h-4 text-emerald-400 shrink-0" />;
+    case 'script':
+    case 'style':
+      return <FileCode className="w-4 h-4 text-cyan-400 shrink-0" />;
+    case 'property':
+    case 'variable':
+    default:
+      return <Braces className="w-4 h-4 text-blue-400 shrink-0" />;
+  }
 }
 
 function fuzzyScore(text: string, query: string): number {
@@ -57,8 +95,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onClose,
   commands,
   files,
+  symbols = [],
   onSelectFile,
   onGoToLine,
+  onGoToSymbol,
   isDark,
 }) => {
   const [query, setQuery] = useState('');
@@ -67,7 +107,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setQuery(mode === 'command' ? '>' : mode === 'goto-line' ? ':' : '');
+      setQuery(
+        mode === 'command' ? '>' : mode === 'goto-line' ? ':' : mode === 'symbol' ? '@' : ''
+      );
       setSelectedIndex(0);
       setTimeout(() => inputRef.current?.focus(), 20);
     }
@@ -76,11 +118,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const effectiveMode = useMemo(() => {
     if (query.startsWith('>')) return 'command';
     if (query.startsWith(':')) return 'goto-line';
+    if (query.startsWith('@')) return 'symbol';
     return mode;
   }, [query, mode]);
 
   const cleanQuery = useMemo(() => {
-    if (query.startsWith('>') || query.startsWith(':')) return query.slice(1).trim();
+    if (query.startsWith('>') || query.startsWith(':') || query.startsWith('@')) {
+      return query.slice(1).trim();
+    }
     return query.trim();
   }, [query]);
 
@@ -129,6 +174,26 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         }));
     }
 
+    if (effectiveMode === 'symbol') {
+      return symbols
+        .map((sym, idx) => ({
+          sym,
+          idx,
+          score: fuzzyScore(`${sym.name} ${sym.kind} ${sym.detail || ''}`, cleanQuery),
+        }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.sym.line - b.sym.line))
+        .map(({ sym, idx }) => ({
+          kind: 'symbol' as const,
+          id: `sym-${idx}-${sym.line}-${sym.name}`,
+          label: sym.name,
+          detail: sym.detail ? `${sym.kind} • ${sym.detail}` : sym.kind,
+          symbolKind: sym.kind,
+          shortcut: `Ln ${sym.line}`,
+          run: () => (onGoToSymbol ? onGoToSymbol(sym.line, sym.column) : onGoToLine(sym.line)),
+        }));
+    }
+
     const visibleFiles = files.filter((f) => f.name !== '.keep');
     return visibleFiles
       .map((f) => ({
@@ -142,10 +207,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         id: file.id,
         label: file.name,
         detail: file.path || file.name,
-        isImage: file.kind === 'image',
+        fileKind: file.kind,
         run: () => onSelectFile(file.id),
       }));
-  }, [effectiveMode, cleanQuery, commands, files, onGoToLine, onSelectFile]);
+  }, [effectiveMode, cleanQuery, commands, files, symbols, onGoToLine, onGoToSymbol, onSelectFile]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -203,6 +268,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             <Command className="w-4 h-4 text-sky-400 shrink-0" />
           ) : effectiveMode === 'goto-line' ? (
             <Hash className="w-4 h-4 text-amber-400 shrink-0" />
+          ) : effectiveMode === 'symbol' ? (
+            <Braces className="w-4 h-4 text-purple-400 shrink-0" />
           ) : (
             <Search className="w-4 h-4 text-sky-400 shrink-0" />
           )}
@@ -211,7 +278,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Type file name, > command, or :line..."
+            placeholder="File name, > command, @ symbol, or :line..."
             aria-label="Command palette or quick open search"
             className="flex-1 bg-transparent text-sm outline-none placeholder-neutral-500 font-mono"
           />
@@ -239,10 +306,12 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         >
           <span>
             {effectiveMode === 'command'
-              ? 'Command Palette (remove > to open files)'
+              ? 'Command Palette (prefix @ for symbols, : for line)'
               : effectiveMode === 'goto-line'
               ? 'Go to Line (:number)'
-              : 'Quick Open File (prefix > for commands, : for line)'}
+              : effectiveMode === 'symbol'
+              ? 'Go to Symbol in File (@name)'
+              : 'Quick Open File (> command, @ symbol, : line)'}
           </span>
           <span className="font-mono text-[10px] hidden sm:inline">↑↓ Navigate • ↵ Select • Esc Close</span>
         </div>
@@ -274,8 +343,12 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     {item.kind === 'file' ? (
-                      item.isImage ? (
+                      item.fileKind === 'image' ? (
                         <FileImage className="w-4 h-4 text-emerald-500 shrink-0" />
+                      ) : item.fileKind === 'audio' ? (
+                        <Music className="w-4 h-4 text-pink-500 shrink-0" />
+                      ) : item.fileKind === 'video' ? (
+                        <Film className="w-4 h-4 text-violet-500 shrink-0" />
                       ) : item.label.match(/\.(html|css|js|jsx|ts|tsx|json)$/i) ? (
                         <FileCode className="w-4 h-4 text-sky-500 shrink-0" />
                       ) : (
@@ -283,6 +356,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                       )
                     ) : item.kind === 'goto-line' ? (
                       <Hash className="w-4 h-4 text-amber-500 shrink-0" />
+                    ) : item.kind === 'symbol' ? (
+                      renderSymbolIcon(item.symbolKind)
                     ) : (
                       <CornerDownLeft className="w-4 h-4 text-sky-500 shrink-0" />
                     )}

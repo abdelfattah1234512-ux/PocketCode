@@ -115,3 +115,38 @@ export function useCursorStatus(): CursorStatusState {
     getCursorStatusSnapshot
   );
 }
+
+let topLineSnapshot = 1;
+const topLineListeners = new Set<() => void>();
+
+export function hasEditorTopLineSubscribers(): boolean {
+  return topLineListeners.size > 0;
+}
+
+export function setEditorTopLineSnapshot(nextLine: number): void {
+  if (topLineSnapshot === nextLine) return;
+  topLineSnapshot = nextLine;
+  for (const listener of topLineListeners) {
+    listener();
+  }
+}
+
+export function getEditorTopLineSnapshot(): number {
+  return topLineSnapshot;
+}
+
+function subscribeEditorTopLine(listener: () => void): () => void {
+  topLineListeners.add(listener);
+  return () => {
+    topLineListeners.delete(listener);
+  };
+}
+
+export function useEditorTopLine(): number {
+  return useSyncExternalStore(
+    subscribeEditorTopLine,
+    getEditorTopLineSnapshot,
+    getEditorTopLineSnapshot
+  );
+}
+

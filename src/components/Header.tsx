@@ -131,6 +131,10 @@ export const Header: React.FC<HeaderProps> = ({
     return () => window.removeEventListener('click', close);
   }, []);
 
+  useEffect(() => {
+    if (!cloudUser) setShowAccountMenu(false);
+  }, [cloudUser]);
+
   return (
     <header
       className={`h-12 px-2.5 flex items-center justify-between border-b select-none z-20 shrink-0 gap-2 ${

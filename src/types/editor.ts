@@ -1,15 +1,15 @@
 export type LanguageMode = 'html' | 'css' | 'js' | 'jsx' | 'tsx' | 'json';
-export type FileKind = 'text' | 'image';
+export type FileKind = 'text' | 'image' | 'audio' | 'video';
 
 export interface ProjectFile {
   id: string;
   projectId?: string;
-  path: string; // relative e.g. "index.html", "css/style.css", "images/logo.png"
-  name: string; // display name e.g. "style.css", "logo.png"
+  path: string; // relative e.g. "index.html", "css/style.css", "images/logo.png", "media/song.mp3"
+  name: string; // display name e.g. "style.css", "logo.png", "song.mp3"
   kind: FileKind;
   content?: string; // for text files
-  blob?: Blob; // for images
-  mime?: string; // e.g. "image/png"
+  blob?: Blob; // for binary assets (images, audio, video)
+  mime?: string; // e.g. "image/png", "audio/mpeg", "video/mp4"
   size: number;
   updatedAt: number;
   language?: LanguageMode;
@@ -23,6 +23,15 @@ export interface Project {
 }
 
 export type ThemePreference = 'dark' | 'light' | 'system';
+export type EditorThemeId =
+  | 'auto'
+  | 'one-dark'
+  | 'github-dark'
+  | 'github-light'
+  | 'dracula'
+  | 'monokai'
+  | 'solarized-dark'
+  | 'solarized-light';
 export type FontFamilyOption = 'system-mono' | 'jetbrains' | 'fira';
 export type UILanguage = 'en' | 'ar';
 export type AiModelOption = string;
@@ -30,6 +39,8 @@ export const DEFAULT_AI_MODEL = 'gemini-4-hydrogen';
 
 export interface EditorSettings {
   theme: ThemePreference;
+  editorTheme?: EditorThemeId;
+  stickyScroll?: boolean;
   language: UILanguage;
   fontSize: number; // e.g. 14, 16
   fontFamily: FontFamilyOption;
@@ -122,10 +133,93 @@ export function getFontFamilyStack(fontFamily: FontFamilyOption): string {
 }
 
 export const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'ico', 'avif', 'bmp']);
+export const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus', 'weba']);
+export const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'ogv', 'm4v', 'mkv']);
 
 export function isImageFile(pathOrName: string): boolean {
   const ext = pathOrName.split('.').pop()?.toLowerCase() || '';
   return IMAGE_EXTENSIONS.has(ext);
+}
+
+export function isAudioFile(pathOrName: string): boolean {
+  const ext = pathOrName.split('.').pop()?.toLowerCase() || '';
+  return AUDIO_EXTENSIONS.has(ext);
+}
+
+export function isVideoFile(pathOrName: string): boolean {
+  const ext = pathOrName.split('.').pop()?.toLowerCase() || '';
+  return VIDEO_EXTENSIONS.has(ext);
+}
+
+export function isBinaryFileKind(kind?: FileKind): boolean {
+  return kind === 'image' || kind === 'audio' || kind === 'video';
+}
+
+export function detectFileKind(pathOrName: string): FileKind {
+  if (isImageFile(pathOrName)) return 'image';
+  if (isAudioFile(pathOrName)) return 'audio';
+  if (isVideoFile(pathOrName)) return 'video';
+  return 'text';
+}
+
+export function getMediaMimeType(pathOrName: string): string {
+  const ext = pathOrName.split('.').pop()?.toLowerCase() || '';
+  switch (ext) {
+    case 'png':
+      return 'image/png';
+    case 'jpg':
+    case 'jpeg':
+      return 'image/jpeg';
+    case 'gif':
+      return 'image/gif';
+    case 'webp':
+      return 'image/webp';
+    case 'svg':
+      return 'image/svg+xml';
+    case 'ico':
+      return 'image/x-icon';
+    case 'avif':
+      return 'image/avif';
+    case 'bmp':
+      return 'image/bmp';
+    case 'mp3':
+      return 'audio/mpeg';
+    case 'wav':
+      return 'audio/wav';
+    case 'ogg':
+    case 'opus':
+      return 'audio/ogg';
+    case 'm4a':
+    case 'aac':
+      return 'audio/mp4';
+    case 'flac':
+      return 'audio/flac';
+    case 'weba':
+      return 'audio/webm';
+    case 'mp4':
+    case 'm4v':
+      return 'video/mp4';
+    case 'webm':
+      return 'video/webm';
+    case 'mov':
+      return 'video/quicktime';
+    case 'ogv':
+      return 'video/ogg';
+    case 'mkv':
+      return 'video/x-matroska';
+    case 'html':
+    case 'htm':
+      return 'text/html';
+    case 'css':
+      return 'text/css';
+    case 'js':
+    case 'mjs':
+      return 'application/javascript';
+    case 'json':
+      return 'application/json';
+    default:
+      return 'application/octet-stream';
+  }
 }
 
 export function detectLanguageFromName(name: string): LanguageMode {

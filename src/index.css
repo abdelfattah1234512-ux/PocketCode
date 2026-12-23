@@ -314,3 +314,43 @@ html:not(.dark) .pc-ac-docs-example {
 .cm-foldGutter .cm-gutterElement:hover {
   opacity: 1;
 }
+
+/* Bracket pair colorization (VS Code-inspired palette, matched to syntax theme) */
+.cm-bracket-depth-0,
+.pc-editor-dark .cm-bracket-depth-0 { color: #ffd700; }
+.cm-bracket-depth-1,
+.pc-editor-dark .cm-bracket-depth-1 { color: #da70d6; }
+.cm-bracket-depth-2,
+.pc-editor-dark .cm-bracket-depth-2 { color: #38bdf8; }
+.cm-bracket-depth-3,
+.pc-editor-dark .cm-bracket-depth-3 { color: #34d399; }
+.cm-bracket-depth-4,
+.pc-editor-dark .cm-bracket-depth-4 { color: #fb7185; }
+.cm-bracket-depth-5,
+.pc-editor-dark .cm-bracket-depth-5 { color: #fbbf24; }
+
+html:not(.dark) .cm-bracket-depth-0,
+.pc-editor-light .cm-bracket-depth-0 { color: #a16207; }
+html:not(.dark) .cm-bracket-depth-1,
+.pc-editor-light .cm-bracket-depth-1 { color: #9333ea; }
+html:not(.dark) .cm-bracket-depth-2,
+.pc-editor-light .cm-bracket-depth-2 { color: #0284c7; }
+html:not(.dark) .cm-bracket-depth-3,
+.pc-editor-light .cm-bracket-depth-3 { color: #047857; }
+html:not(.dark) .cm-bracket-depth-4,
+.pc-editor-light .cm-bracket-depth-4 { color: #be123c; }
+html:not(.dark) .cm-bracket-depth-5,
+.pc-editor-light .cm-bracket-depth-5 { color: #b45309; }
+
+.cm-bracket-unmatched {
+  color: #ef4444;
+  text-decoration: wavy underline #ef4444;
+  text-underline-offset: 2px;
+}
+
+html:not(.dark) .cm-bracket-unmatched,
+.pc-editor-light .cm-bracket-unmatched {
+  color: #dc2626;
+  text-decoration: wavy underline #dc2626;
+}
+

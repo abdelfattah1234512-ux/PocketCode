@@ -2,10 +2,12 @@ import React, { useEffect } from 'react';
 import { X, Sliders, RotateCcw, Sun, Moon, Monitor, Globe, Sparkles } from 'lucide-react';
 import {
   EditorSettings,
+  EditorThemeId,
   FontFamilyOption,
   ThemePreference,
   UILanguage,
 } from '../types/editor';
+import { EDITOR_THEMES } from '../utils/editorThemes';
 import { t } from '../utils/i18n';
 
 interface SettingsModalProps {
@@ -220,6 +222,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
             </div>
+
+            {/* Editor Syntax Theme */}
+            <div className="pt-1 space-y-1.5">
+              <label className="text-xs font-semibold block">
+                {lang === 'ar' ? 'ألوان الكود (ثيم المحرر)' : 'Editor Color Theme'}
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {EDITOR_THEMES.map((themeMeta) => {
+                  const selected = (settings.editorTheme || 'auto') === themeMeta.id;
+                  return (
+                    <button
+                      key={themeMeta.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ editorTheme: themeMeta.id as EditorThemeId })}
+                      className={`min-h-[48px] p-2 rounded-xl border text-start transition flex flex-col justify-between gap-1.5 ${
+                        selected
+                          ? isDark
+                            ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                            : 'bg-sky-100 border-sky-500 text-sky-950'
+                          : isDark
+                          ? 'bg-neutral-800/50 border-neutral-800 text-neutral-300 hover:bg-neutral-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1">
+                        {themeMeta.swatches.map((hex, i) => (
+                          <span
+                            key={`${themeMeta.id}-${i}`}
+                            style={{ backgroundColor: hex }}
+                            className="w-3 h-3 rounded-full border border-black/20 shrink-0"
+                          />
+                        ))}
+                      </span>
+                      <span className="text-[11px] font-semibold truncate w-full">
+                        {lang === 'ar' ? themeMeta.labelAr : themeMeta.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </section>
 
           {/* Editor Behavior */}
@@ -295,6 +338,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               description={lang === 'ar' ? 'إظهار الأرقام وأسهم الطي' : 'Display line numbers and fold arrows'}
               checked={settings.lineNumbers}
               onChange={(lineNumbers) => onUpdateSettings({ lineNumbers })}
+            />
+            <ToggleRow
+              label={lang === 'ar' ? 'تثبيت النطاق أعلى الشاشة (Sticky Scroll)' : 'Sticky Scroll'}
+              description={
+                lang === 'ar'
+                  ? 'عرض سطر الدالة أو القاعدة الحالية أعلى المحرر أثناء التمرير'
+                  : 'Pin enclosing function, class, or CSS rule lines while scrolling'
+              }
+              checked={settings.stickyScroll !== false}
+              onChange={(stickyScroll) => onUpdateSettings({ stickyScroll })}
             />
             <ToggleRow
               label={lang === 'ar' ? 'إغلاق وتسمية وسوم HTML تلقائياً' : 'Auto-Close & Rename HTML Tags'}

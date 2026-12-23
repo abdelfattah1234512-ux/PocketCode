@@ -54,21 +54,30 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
     };
   }, []);
 
+  const requestIdRef = React.useRef(0);
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      requestIdRef.current++;
+      return;
+    }
     setMode(initialMode);
     setProblem(initialProblem || '');
     setOutput('');
     setError(null);
 
-    if (initialMode === 'fix' && initialProblem) {
+    if (initialMode === 'fix' && initialProblem && isOnline) {
       handleRun('fix', '', initialProblem);
     }
+    return () => {
+      requestIdRef.current++;
+    };
   }, [isOpen, initialMode, initialProblem]);
 
   if (!isOpen) return null;
 
   const handleRun = async (runMode = mode, runPrompt = prompt, runProblem = problem) => {
+    const reqId = ++requestIdRef.current;
     setIsLoading(true);
     setError(null);
     try {
@@ -82,11 +91,17 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
         prompt: runPrompt,
         problemMessage: runProblem || undefined,
       });
-      setOutput(res);
+      if (reqId === requestIdRef.current) {
+        setOutput(res);
+      }
     } catch (err: any) {
-      setError(err?.message || 'AI request failed');
+      if (reqId === requestIdRef.current) {
+        setError(err?.message || 'AI request failed');
+      }
     } finally {
-      setIsLoading(false);
+      if (reqId === requestIdRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 

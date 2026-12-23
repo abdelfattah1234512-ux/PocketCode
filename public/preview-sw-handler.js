@@ -22,6 +22,17 @@ function pcGetMimeType(path) {
   if (lower.endsWith('.woff2')) return 'font/woff2';
   if (lower.endsWith('.woff')) return 'font/woff';
   if (lower.endsWith('.ttf')) return 'font/ttf';
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.ogg') || lower.endsWith('.opus')) return 'audio/ogg';
+  if (lower.endsWith('.m4a') || lower.endsWith('.aac')) return 'audio/mp4';
+  if (lower.endsWith('.flac')) return 'audio/flac';
+  if (lower.endsWith('.weba')) return 'audio/webm';
+  if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.ogv')) return 'video/ogg';
+  if (lower.endsWith('.mkv')) return 'video/x-matroska';
   if (lower.endsWith('.txt') || lower.endsWith('.md')) return 'text/plain; charset=utf-8';
   return 'application/octet-stream';
 }
@@ -99,13 +110,40 @@ async function pcHandlePreviewRequest(request) {
 
     const mime = match.mime || pcGetMimeType(match.path || match.name);
     const body = match.blob ? match.blob : match.content || '';
-    return new Response(body, {
-      status: 200,
-      headers: {
-        'Content-Type': mime,
-        'Cache-Control': 'no-store, no-cache, must-revalidate',
-      },
-    });
+    const rangeHeader = request.headers && request.headers.get('range');
+
+    if (rangeHeader && match.blob && typeof match.blob.size === 'number') {
+      const total = match.blob.size;
+      const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+      if (m) {
+        const start = m[1] === '' ? Math.max(0, total - Number(m[2])) : Number(m[1]);
+        const end = m[2] === '' || m[1] === '' ? total - 1 : Math.min(total - 1, Number(m[2]));
+        if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && start < total) {
+          const slice = match.blob.slice(start, end + 1, mime);
+          return new Response(slice, {
+            status: 206,
+            headers: {
+              'Content-Type': mime,
+              'Accept-Ranges': 'bytes',
+              'Content-Range': `bytes ${start}-${end}/${total}`,
+              'Content-Length': String(end - start + 1),
+              'Cache-Control': 'no-store, no-cache, must-revalidate',
+            },
+          });
+        }
+      }
+    }
+
+    const headers = {
+      'Content-Type': mime,
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+    };
+    if (match.blob && typeof match.blob.size === 'number') {
+      headers['Accept-Ranges'] = 'bytes';
+      headers['Content-Length'] = String(match.blob.size);
+    }
+
+    return new Response(body, { status: 200, headers });
   } catch (err) {
     return new Response(`PocketCode Preview Error: ${err && err.message ? err.message : String(err)}`, {
       status: 500,

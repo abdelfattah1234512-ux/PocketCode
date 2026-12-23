@@ -9,6 +9,8 @@ import {
   Check,
   Circle,
   Loader2,
+  Music,
+  Film,
 } from 'lucide-react';
 import { ProjectFile, UILanguage } from '../types/editor';
 import { useCursorStatus } from '../utils/editorStores';
@@ -73,6 +75,12 @@ export const FileTabs: React.FC<FileTabsProps> = ({
   const getLanguageIcon = (file: ProjectFile) => {
     if (file.kind === 'image') {
       return <FileImage className="w-3.5 h-3.5 shrink-0 text-emerald-500" />;
+    }
+    if (file.kind === 'audio') {
+      return <Music className="w-3.5 h-3.5 shrink-0 text-pink-500" />;
+    }
+    if (file.kind === 'video') {
+      return <Film className="w-3.5 h-3.5 shrink-0 text-violet-500" />;
     }
     switch (file.language) {
       case 'jsx':

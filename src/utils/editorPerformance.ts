@@ -192,9 +192,9 @@ export function collectDirtyFilesForSave(
 
   for (const file of files) {
     if (!dirtyIds.has(file.id)) continue;
-    // Never overwrite untouched image Blobs during text edits unless explicitly dirty
+    // Never overwrite untouched binary Blobs (images, audio, video) during text edits unless explicitly dirty
     const pending = pendingContentMap.get(file.id);
-    if (file.kind === 'image' && pending === undefined) {
+    if (file.kind !== 'text' && pending === undefined) {
       continue;
     }
     const content = pending !== undefined ? pending : file.content ?? '';

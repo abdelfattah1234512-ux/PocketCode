@@ -162,7 +162,7 @@ service cloud.firestore {
         && data.projectId == projectId
         && data.path is string && data.path.size() >= 1 && data.path.size() <= 512
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
-        && data.kind is string && data.kind in ['text', 'image']
+        && data.kind is string && data.kind in ['text', 'image', 'audio', 'video']
         && isValidOptionalString(data, 'content', 400000)
         && isValidOptionalString(data, 'mime', 100)
         && isValidOptionalString(data, 'language', 20)

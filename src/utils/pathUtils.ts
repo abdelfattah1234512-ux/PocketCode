@@ -3,7 +3,14 @@
  */
 
 import { ProjectFile } from '../types/editor';
-export { isImageFile } from '../types/editor';
+export {
+  isImageFile,
+  isAudioFile,
+  isVideoFile,
+  isBinaryFileKind,
+  detectFileKind,
+  getMediaMimeType,
+} from '../types/editor';
 
 /**
  * Normalizes a relative file or directory path:

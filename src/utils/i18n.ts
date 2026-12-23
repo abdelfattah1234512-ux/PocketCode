@@ -159,6 +159,12 @@ const TRANSLATIONS = {
     cloudSignedOutToast: 'Signed out — continuing in local offline mode',
     cloudAccountTitle: 'Google Cloud Sync',
     cloudAccountDesc: 'Projects, code, and learning progress sync automatically across sessions and devices.',
+    authOfflineError: 'Internet connection is required to sign in with Google. Your files stay saved locally.',
+    authPopupBlockedError: 'Sign-in popup was blocked by the browser. Allow popups for this site and try again.',
+    authUnauthorizedDomainError: 'This domain is not authorized in Firebase Auth settings yet:',
+    authUnsupportedEnvError: 'Google popup sign-in is unavailable in this embedded view. Open the app in a full browser tab.',
+    authNetworkError: 'Network error during Google sign-in. Check your connection and try again.',
+    authGenericError: 'Google sign-in failed. Continuing in local offline mode.',
   },
   ar: {
     // Common
@@ -305,6 +311,12 @@ const TRANSLATIONS = {
     cloudSignedOutToast: 'تم تسجيل الخروج — العمل متواصل محلياً بدون إنترنت',
     cloudAccountTitle: 'المزامنة السحابية لحساب Google',
     cloudAccountDesc: 'تُحفظ مشاريعك وأكوادك وتقدّم الدروس تلقائياً وتُستعاد عند عودتك من أي جهاز.',
+    authOfflineError: 'يتطلب تسجيل الدخول بـ Google اتصالاً بالإنترنت. ملفاتك محفوظة محلياً.',
+    authPopupBlockedError: 'حظر المتصفح نافذة تسجيل الدخول. اسمح بالنوافذ المنبثقة لهذا الموقع وحاول مجدداً.',
+    authUnauthorizedDomainError: 'هذا النطاق غير مضاف في النطاقات المصرّح بها داخل إعدادات Firebase Auth:',
+    authUnsupportedEnvError: 'تسجيل الدخول عبر النافذة المنبثقة غير مدعوم في هذه الواجهة المدمجة. افتح التطبيق في تبويب متصفح كامل.',
+    authNetworkError: 'خطأ في الشبكة أثناء تسجيل الدخول. تحقق من الاتصال وحاول مرة أخرى.',
+    authGenericError: 'تعذّر تسجيل الدخول بـ Google. تم الاستمرار في الوضع المحلي بدون إنترنت.',
   },
 } as const;
 

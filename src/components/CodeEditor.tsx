@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useImperativeHandle, forwardRef } from 'react';
+import React, { useEffect, useRef, useImperativeHandle, forwardRef, useCallback, useMemo } from 'react';
 import { EditorState, Compartment } from '@codemirror/state';
 import {
   EditorView,
@@ -38,12 +38,12 @@ import {
   moveLineUp,
   moveLineDown,
   deleteLine,
+  selectLine,
   toggleComment,
 } from '@codemirror/commands';
 import { html } from '@codemirror/lang-html';
 import { css } from '@codemirror/lang-css';
 import { javascript } from '@codemirror/lang-javascript';
-import { oneDark } from '@codemirror/theme-one-dark';
 import {
   autocompletion,
   closeBrackets,
@@ -81,6 +81,7 @@ import {
 import { parseSnippetText } from '../utils/snippets';
 import { cssColorPickerExtension } from '../utils/colorPickerExtension';
 import { autoRenameHtmlTagExtension } from '../utils/tagAutoRenameExtension';
+import { bracketColorizationExtension } from '../utils/bracketColorizationExtension';
 import { buildSearchRegex } from '../utils/projectSearch';
 import {
   createDebouncedTextSync,
@@ -90,9 +91,13 @@ import {
 import {
   setContextualValuesSnapshot,
   setCursorStatusSnapshot,
+  setEditorTopLineSnapshot,
   hasContextualValueSubscribers,
   hasCursorStatusSubscribers,
+  hasEditorTopLineSubscribers,
 } from '../utils/editorStores';
+import { resolveEditorTheme, type ResolvedEditorTheme } from '../utils/editorThemes';
+import { StickyScrollHeader } from './StickyScrollHeader';
 
 export interface CodeEditorHandle {
   insertText: (text: string, cursorOffsetDelta?: number) => void;
@@ -108,9 +113,11 @@ export interface CodeEditorHandle {
   handleIndent: () => void;
   handleOutdent: () => void;
   duplicateLine: () => boolean;
+  duplicateLineUp: () => boolean;
   moveLineUp: () => boolean;
   moveLineDown: () => boolean;
   deleteLine: () => boolean;
+  selectLine: () => boolean;
   selectNextOccurrence: () => boolean;
   foldAll: () => boolean;
   unfoldAll: () => boolean;
@@ -130,6 +137,7 @@ interface CodeEditorProps {
   file: ProjectFile;
   allFiles: ProjectFile[];
   onChangeContent: (fileId: string, content: string) => void;
+  onGoToDefinition?: () => void;
   effectiveTheme: 'dark' | 'light';
   settings: EditorSettings;
   cacheKey?: string;
@@ -170,7 +178,7 @@ export function clearPersistentEditorStateCache(prefix?: string) {
 }
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
-  ({ file, allFiles, onChangeContent, effectiveTheme, settings, cacheKey }, ref) => {
+  ({ file, allFiles, onChangeContent, onGoToDefinition, effectiveTheme, settings, cacheKey }, ref) => {
     const resolvedCacheKey = cacheKey || `${file.projectId || 'default'}::${file.id}`;
 
     const containerRef = useRef<HTMLDivElement>(null);
@@ -182,6 +190,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       file,
       allFiles,
       onChangeContent,
+      onGoToDefinition,
       effectiveTheme,
       settings,
       cacheKey: resolvedCacheKey,
@@ -190,6 +199,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       file,
       allFiles,
       onChangeContent,
+      onGoToDefinition,
       effectiveTheme,
       settings,
       cacheKey: resolvedCacheKey,
@@ -232,10 +242,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       }
     };
 
+    const resolvedTheme = useMemo(
+      () => resolveEditorTheme(settings.editorTheme, effectiveTheme),
+      [settings.editorTheme, effectiveTheme]
+    );
+    const fontStack = useMemo(
+      () => getFontFamilyStack(settings.fontFamily),
+      [settings.fontFamily]
+    );
+
     const getVisualTheme = (
       size: number,
       fontFamily: EditorSettings['fontFamily'],
-      isDarkMode: boolean
+      activeTheme: ResolvedEditorTheme
     ) => {
       const stack = getFontFamilyStack(fontFamily);
       return EditorView.theme({
@@ -251,23 +270,23 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         },
         '.cm-content': {
           fontFamily: stack,
-          caretColor: isDarkMode ? '#38bdf8' : '#0284c7',
+          caretColor: activeTheme.caret,
         },
         '.cm-gutters': {
-          backgroundColor: isDarkMode ? '#18181b' : '#f4f4f5',
-          color: isDarkMode ? '#71717a' : '#a1a1aa',
-          borderRight: isDarkMode ? '1px solid #27272a' : '1px solid #e4e4e7',
+          backgroundColor: activeTheme.gutterBg,
+          color: activeTheme.gutterFg,
+          borderRight: `1px solid ${activeTheme.border}`,
           userSelect: 'none',
         },
         '.cm-activeLine': {
-          backgroundColor: isDarkMode ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.03)',
+          backgroundColor: activeTheme.activeLine,
         },
         '.cm-activeLineGutter': {
-          backgroundColor: isDarkMode ? '#27272a' : '#e4e4e7',
-          color: isDarkMode ? '#f4f4f5' : '#18181b',
+          backgroundColor: activeTheme.activeGutterBg,
+          color: activeTheme.activeGutterFg,
         },
         '.cm-selectionMatch': {
-          backgroundColor: isDarkMode ? 'rgba(56, 189, 248, 0.2)' : 'rgba(2, 132, 199, 0.16)',
+          backgroundColor: activeTheme.selectionMatch,
         },
       });
     };
@@ -449,7 +468,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           dropCursor(),
           indentOnInput(),
           bracketMatching(),
-          highlightSelectionMatches(),
+          bracketColorizationExtension,
+          highlightSelectionMatches({
+            highlightWordAroundCursor: true,
+            minSelectionLength: 2,
+            maxMatches: 120,
+          }),
           lintGutter(),
           lintExtension,
           closeBracketsConf.current.of(s.autoCloseBrackets ? closeBrackets() : []),
@@ -458,14 +482,15 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
             indentUnit.of(' '.repeat(s.tabSize)),
           ]),
           EditorState.allowMultipleSelections.of(true),
+          EditorView.clickAddsSelectionRange.of((event) => event.altKey),
           wordWrapConf.current.of(s.wordWrap ? EditorView.lineWrapping : []),
           syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           languageConf.current.of(
             getLanguageExtension(targetFile.language, s.autoCloseTags)
           ),
-          themeConf.current.of(themeMode === 'dark' ? oneDark : []),
+          themeConf.current.of(resolveEditorTheme(s.editorTheme, themeMode).extension),
           fontConf.current.of(
-            getVisualTheme(s.fontSize, s.fontFamily, themeMode === 'dark')
+            getVisualTheme(s.fontSize, s.fontFamily, resolveEditorTheme(s.editorTheme, themeMode))
           ),
           autocompleteConf.current.of(buildAutocompleteExtension(s)),
           tagRenameConf.current.of(
@@ -489,7 +514,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
             { key: 'Mod-Alt-ArrowUp', run: addCursorAbove, preventDefault: true },
             { key: 'Mod-Alt-ArrowDown', run: addCursorBelow, preventDefault: true },
             { key: 'Mod-Shift-k', run: deleteLine, preventDefault: true },
+            { key: 'Mod-l', run: selectLine, preventDefault: true },
             { key: 'Mod-/', run: toggleComment, preventDefault: true },
+            {
+              key: 'F12',
+              run: () => {
+                if (latestRef.current.onGoToDefinition) {
+                  latestRef.current.onGoToDefinition();
+                  return true;
+                }
+                return false;
+              },
+              preventDefault: true,
+            },
             { key: 'Mod-Shift-[', run: foldCode, preventDefault: true },
             { key: 'Mod-Shift-]', run: unfoldCode, preventDefault: true },
             {
@@ -598,19 +635,44 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       });
       viewRef.current = view;
 
+      const publishTopLine = (v: EditorView) => {
+        if (!hasEditorTopLineSubscribers()) return;
+        try {
+          const block = v.lineBlockAtHeight(Math.max(0, v.scrollDOM.scrollTop + 4));
+          setEditorTopLineSnapshot(v.state.doc.lineAt(block.from).number);
+        } catch {
+          setEditorTopLineSnapshot(1);
+        }
+      };
+
+      let scrollRafId = 0;
+      const handleScrollerScroll = () => {
+        if (scrollRafId) return;
+        scrollRafId = requestAnimationFrame(() => {
+          scrollRafId = 0;
+          const v = viewRef.current;
+          if (v) publishTopLine(v);
+        });
+      };
+      view.scrollDOM.addEventListener('scroll', handleScrollerScroll, { passive: true });
+
       const mountScroll = persistentEditorScrollCache.get(mountKey);
       if (mountScroll) {
         requestAnimationFrame(() => {
           if (viewRef.current && activeCacheKeyRef.current === mountKey) {
             viewRef.current.scrollDOM.scrollTop = mountScroll.top;
             viewRef.current.scrollDOM.scrollLeft = mountScroll.left;
+            publishTopLine(viewRef.current);
           }
         });
       }
 
       publishCursorTelemetry(view, false);
+      publishTopLine(view);
 
       return () => {
+        if (scrollRafId) cancelAnimationFrame(scrollRafId);
+        view.scrollDOM.removeEventListener('scroll', handleScrollerScroll);
         syncCtrl.flush();
         syncCtrl.cancel();
         if (navCompletionTimerRef.current) clearTimeout(navCompletionTimerRef.current);
@@ -675,14 +737,31 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
             if (viewRef.current && activeCacheKeyRef.current === nextKey) {
               viewRef.current.scrollDOM.scrollTop = savedScroll.top;
               viewRef.current.scrollDOM.scrollLeft = savedScroll.left;
+              try {
+                const block = viewRef.current.lineBlockAtHeight(Math.max(0, savedScroll.top + 4));
+                setEditorTopLineSnapshot(viewRef.current.state.doc.lineAt(block.from).number);
+              } catch {
+                setEditorTopLineSnapshot(1);
+              }
             }
           });
+        } else {
+          setEditorTopLineSnapshot(1);
         }
       }
 
       const s = latestRef.current.settings;
+      const nextTheme = resolveEditorTheme(s.editorTheme, effectiveTheme);
       view.dispatch({
         effects: [
+          wordWrapConf.current.reconfigure(s.wordWrap ? EditorView.lineWrapping : []),
+          lineNumbersConf.current.reconfigure(s.lineNumbers ? lineNumbers() : []),
+          tabSizeConf.current.reconfigure([
+            EditorState.tabSize.of(s.tabSize),
+            indentUnit.of(' '.repeat(s.tabSize)),
+          ]),
+          closeBracketsConf.current.reconfigure(s.autoCloseBrackets ? closeBrackets() : []),
+          autocompleteConf.current.reconfigure(buildAutocompleteExtension(s)),
           languageConf.current.reconfigure(getLanguageExtension(file.language, s.autoCloseTags)),
           tagRenameConf.current.reconfigure(
             file.language === 'html' && s.autoCloseTags ? autoRenameHtmlTagExtension : []
@@ -690,9 +769,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           colorPickerConf.current.reconfigure(
             file.language === 'css' || file.language === 'html' ? cssColorPickerExtension : []
           ),
-          themeConf.current.reconfigure(effectiveTheme === 'dark' ? oneDark : []),
+          themeConf.current.reconfigure(nextTheme.extension),
           fontConf.current.reconfigure(
-            getVisualTheme(s.fontSize, s.fontFamily, effectiveTheme === 'dark')
+            getVisualTheme(s.fontSize, s.fontFamily, nextTheme)
           ),
         ],
       });
@@ -704,15 +783,16 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
+      const nextTheme = resolveEditorTheme(settings.editorTheme, effectiveTheme);
       view.dispatch({
         effects: [
-          themeConf.current.reconfigure(effectiveTheme === 'dark' ? oneDark : []),
+          themeConf.current.reconfigure(nextTheme.extension),
           fontConf.current.reconfigure(
-            getVisualTheme(settings.fontSize, settings.fontFamily, effectiveTheme === 'dark')
+            getVisualTheme(settings.fontSize, settings.fontFamily, nextTheme)
           ),
         ],
       });
-    }, [effectiveTheme, settings.fontSize, settings.fontFamily]);
+    }, [effectiveTheme, settings.editorTheme, settings.fontSize, settings.fontFamily]);
 
     // Sync wordWrap, lineNumbers, tabSize, autoClose, autocomplete settings via Compartments
     useEffect(() => {
@@ -732,6 +812,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           ),
           tagRenameConf.current.reconfigure(
             file.language === 'html' && settings.autoCloseTags ? autoRenameHtmlTagExtension : []
+          ),
+          colorPickerConf.current.reconfigure(
+            file.language === 'css' || file.language === 'html' ? cssColorPickerExtension : []
           ),
           autocompleteConf.current.reconfigure(buildAutocompleteExtension(settings)),
         ],
@@ -875,9 +958,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       },
 
       duplicateLine: () => (viewRef.current ? copyLineDown(viewRef.current) : false),
+      duplicateLineUp: () => (viewRef.current ? copyLineUp(viewRef.current) : false),
       moveLineUp: () => (viewRef.current ? moveLineUp(viewRef.current) : false),
       moveLineDown: () => (viewRef.current ? moveLineDown(viewRef.current) : false),
       deleteLine: () => (viewRef.current ? deleteLine(viewRef.current) : false),
+      selectLine: () => (viewRef.current ? selectLine(viewRef.current) : false),
       selectNextOccurrence: () => (viewRef.current ? selectNextOccurrence(viewRef.current) : false),
       foldAll: () => (viewRef.current ? foldAll(viewRef.current) : false),
       unfoldAll: () => (viewRef.current ? unfoldAll(viewRef.current) : false),
@@ -1014,12 +1099,47 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       addCursorBelow: () => (viewRef.current ? addCursorBelow(viewRef.current) : false),
     }));
 
+    const getLineText = useCallback((lineNumber: number) => {
+      const view = viewRef.current;
+      if (!view || lineNumber < 1 || lineNumber > view.state.doc.lines) return '';
+      return view.state.doc.line(lineNumber).text;
+    }, []);
+
+    const handleStickyJump = useCallback((lineNumber: number, column = 1) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const targetLine = Math.min(Math.max(1, lineNumber), view.state.doc.lines);
+      const lineInfo = view.state.doc.line(targetLine);
+      const targetPos = Math.min(lineInfo.to, lineInfo.from + Math.max(0, column - 1));
+      view.dispatch({
+        selection: { anchor: targetPos, head: targetPos },
+        effects: EditorView.scrollIntoView(targetPos, { y: 'start', yMargin: 12 }),
+      });
+      view.focus();
+    }, []);
+
     return (
       <div
-        ref={containerRef}
-        className="w-full h-full overflow-hidden flex-1 relative"
-        style={{ touchAction: 'pan-x pan-y' }}
-      />
+        className={`w-full h-full overflow-hidden flex-1 relative ${
+          resolvedTheme.isDark ? 'pc-editor-dark' : 'pc-editor-light'
+        }`}
+        style={{ backgroundColor: resolvedTheme.background }}
+      >
+        <div
+          ref={containerRef}
+          className="w-full h-full overflow-hidden"
+          style={{ touchAction: 'pan-x pan-y' }}
+        />
+        <StickyScrollHeader
+          enabled={settings.stickyScroll !== false}
+          file={file}
+          resolvedTheme={resolvedTheme}
+          fontSize={settings.fontSize}
+          fontStack={fontStack}
+          getLineText={getLineText}
+          onJumpToLine={handleStickyJump}
+        />
+      </div>
     );
   }
 );

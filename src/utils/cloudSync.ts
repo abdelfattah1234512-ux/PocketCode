@@ -95,14 +95,17 @@ function buildCloudFilePayload(
     projectId: safeProjId,
     path: basePath,
     name: baseName,
-    kind: file.kind === 'image' ? 'image' : 'text',
+    kind:
+      file.kind === 'image' || file.kind === 'audio' || file.kind === 'video'
+        ? file.kind
+        : 'text',
     size: Math.max(0, Math.min(50_000_000, Number(file.size || 0))),
     language: (file.language || detectLanguageFromName(baseName)).slice(0, 20),
     clientUpdatedAt: Number(file.updatedAt || Date.now()),
     updatedAt: serverTimestamp(),
   };
 
-  if (file.kind !== 'image' && typeof file.content === 'string') {
+  if (file.kind === 'text' && typeof file.content === 'string') {
     payload.content = file.content.slice(0, MAX_CONTENT_CHARS);
   }
   if (file.mime) {
@@ -136,20 +139,21 @@ export async function ensureCloudUserProfile(
     email: (user.email || '').slice(0, 256),
     updatedAt: serverTimestamp(),
   };
-  if (activeProjectId) {
-    profilePatch.activeProjectId = sanitizeFirestoreId(activeProjectId);
-  }
   if (settings) {
     profilePatch.settings = sanitizeSettingsForCloud(settings);
   }
 
   if (!snap.exists()) {
+    const createPayload: Record<string, unknown> = {
+      uid,
+      ...profilePatch,
+      createdAt: serverTimestamp(),
+    };
+    if (activeProjectId) {
+      createPayload.activeProjectId = sanitizeFirestoreId(activeProjectId);
+    }
     try {
-      await setDoc(userRef, {
-        uid,
-        ...profilePatch,
-        createdAt: serverTimestamp(),
-      });
+      await setDoc(userRef, createPayload);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, userPath);
     }
@@ -319,13 +323,16 @@ export async function syncCloudFiles(
       const patch: Record<string, unknown> = {
         path: (file.path || file.name).slice(0, 512),
         name: file.name.slice(0, 160),
-        kind: file.kind === 'image' ? 'image' : 'text',
+        kind:
+          file.kind === 'image' || file.kind === 'audio' || file.kind === 'video'
+            ? file.kind
+            : 'text',
         size: Math.max(0, Math.min(50_000_000, Number(file.size || 0))),
         language: (file.language || detectLanguageFromName(file.name)).slice(0, 20),
         clientUpdatedAt: Number(file.updatedAt || Date.now()),
         updatedAt: serverTimestamp(),
       };
-      if (file.kind !== 'image' && typeof file.content === 'string') {
+      if (file.kind === 'text' && typeof file.content === 'string') {
         patch.content = file.content.slice(0, MAX_CONTENT_CHARS);
       }
       if (file.mime) {
@@ -569,11 +576,14 @@ export async function syncAndMergeWorkspaceOnLogin(
           projectId: mergedProj.id,
           path: String(cf.path || cf.name || 'index.html'),
           name: String(cf.name || 'index.html'),
-          kind: cf.kind === 'image' ? 'image' : 'text',
+          kind:
+            cf.kind === 'image' || cf.kind === 'audio' || cf.kind === 'video'
+              ? cf.kind
+              : 'text',
           content:
-            cf.kind !== 'image' && typeof cf.content === 'string'
+            cf.kind === 'text' && typeof cf.content === 'string'
               ? cf.content
-              : cf.kind === 'image'
+              : cf.kind === 'image' || cf.kind === 'audio' || cf.kind === 'video'
               ? undefined
               : '',
           mime: typeof cf.mime === 'string' ? cf.mime : undefined,
@@ -583,7 +593,7 @@ export async function syncAndMergeWorkspaceOnLogin(
             (cf.language as ProjectFile['language']) ||
             detectLanguageFromName(String(cf.name || 'index.html')),
         };
-        // Avoid orphan image placeholder with no binary blob unless SVG/text
+        // Avoid orphan binary placeholders with no local blob
         if (restored.kind === 'text') {
           mergedProjectFiles.push(restored);
           filesToSaveLocal.push(restored);
@@ -591,7 +601,7 @@ export async function syncAndMergeWorkspaceOnLogin(
       } else if (lf && cf) {
         const cloudTs = Number(cf.clientUpdatedAt || 0);
         const localTs = Number(lf.updatedAt || 0);
-        if (cloudTs > localTs && lf.kind !== 'image' && typeof cf.content === 'string') {
+        if (cloudTs > localTs && lf.kind === 'text' && typeof cf.content === 'string') {
           const updatedLocal: ProjectFile = {
             ...lf,
             path: String(cf.path || lf.path),

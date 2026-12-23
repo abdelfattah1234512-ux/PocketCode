@@ -4,39 +4,14 @@
  */
 
 import { zip, unzip, strToU8, strFromU8, AsyncZippable } from 'fflate';
-import { ProjectFile, isImageFile, detectLanguageFromName } from '../types/editor';
+import {
+  ProjectFile,
+  detectFileKind,
+  isBinaryFileKind,
+  getMediaMimeType,
+  detectLanguageFromName,
+} from '../types/editor';
 import { normalizePath, getBaseName } from './pathUtils';
-
-// Simple MIME detector by extension
-function getMimeType(path: string): string {
-  const ext = path.split('.').pop()?.toLowerCase();
-  switch (ext) {
-    case 'png':
-      return 'image/png';
-    case 'jpg':
-    case 'jpeg':
-      return 'image/jpeg';
-    case 'gif':
-      return 'image/gif';
-    case 'webp':
-      return 'image/webp';
-    case 'svg':
-      return 'image/svg+xml';
-    case 'ico':
-      return 'image/x-icon';
-    case 'html':
-      return 'text/html';
-    case 'css':
-      return 'text/css';
-    case 'js':
-    case 'mjs':
-      return 'application/javascript';
-    case 'json':
-      return 'application/json';
-    default:
-      return 'application/octet-stream';
-  }
-}
 
 /**
  * Exports all project files (text & binary images) into a ZIP Blob
@@ -48,7 +23,7 @@ export async function exportProjectToZip(files: ProjectFile[]): Promise<Blob> {
     const cleanPath = normalizePath(file.path || file.name);
     if (!cleanPath) continue;
 
-    if (file.kind === 'image' && file.blob) {
+    if (isBinaryFileKind(file.kind) && file.blob) {
       const buffer = await file.blob.arrayBuffer();
       zippable[cleanPath] = new Uint8Array(buffer);
     } else {
@@ -102,20 +77,20 @@ export async function importProjectFromZip(
         if (!cleanPath) continue;
 
         const baseName = getBaseName(cleanPath);
-        const mime = getMimeType(cleanPath);
-        const isImage = isImageFile(cleanPath);
+        const mime = getMediaMimeType(cleanPath);
+        const kind = detectFileKind(cleanPath);
 
-        if (isImage) {
-          const imageBlob = new Blob([data as unknown as BlobPart], { type: mime });
+        if (isBinaryFileKind(kind)) {
+          const mediaBlob = new Blob([data as unknown as BlobPart], { type: mime });
           importedFiles.push({
             id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             projectId,
             path: cleanPath,
             name: baseName,
-            kind: 'image',
-            blob: imageBlob,
+            kind,
+            blob: mediaBlob,
             mime,
-            size: imageBlob.size,
+            size: mediaBlob.size,
             updatedAt: Date.now(),
           });
         } else {

@@ -157,13 +157,20 @@ export function getRelativeProjectPathCandidates(
 
     if (filterExtensions) {
       const ext = file.name.split('.').pop()?.toLowerCase() || '';
-      if (!filterExtensions.has(ext) && file.kind !== 'image') continue;
+      if (!filterExtensions.has(ext) && file.kind === 'text') continue;
     }
 
     const relativePath = computeRelativePath(currentNorm, fileNorm);
     const isImage = file.kind === 'image';
     const thumbnailUrl = isImage ? getImageDataUrl(file) : undefined;
-    const detail = isImage ? `Image (${formatBytes(file.size)})` : `${file.language?.toUpperCase() || 'File'} (${formatBytes(file.size)})`;
+    const detail =
+      file.kind === 'image'
+        ? `Image (${formatBytes(file.size)})`
+        : file.kind === 'audio'
+        ? `Audio (${formatBytes(file.size)})`
+        : file.kind === 'video'
+        ? `Video (${formatBytes(file.size)})`
+        : `${file.language?.toUpperCase() || 'File'} (${formatBytes(file.size)})`;
 
     candidates.push({
       relativePath,

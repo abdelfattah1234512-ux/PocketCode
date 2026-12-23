@@ -44,6 +44,8 @@ export interface PocketCodeDBSchema extends DBSchema {
 
 export const DEFAULT_SETTINGS: EditorSettings = {
   theme: 'dark',
+  editorTheme: 'auto',
+  stickyScroll: true,
   language: 'en',
   fontSize: 14,
   fontFamily: 'system-mono',

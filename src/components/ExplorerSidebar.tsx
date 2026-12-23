@@ -26,16 +26,19 @@ import {
   RefreshCw,
   Unlink,
   RotateCcw,
+  Music,
+  Film,
 } from 'lucide-react';
 import {
   ExerciseCheckResult,
+  FileKind,
   LearningExercise,
   LearningProgress,
   Project,
   ProjectFile,
   UILanguage,
 } from '../types/editor';
-import { normalizePath, getParentPath, isImageFile, sanitizeFolderName } from '../utils/pathUtils';
+import { normalizePath, getParentPath, detectFileKind, sanitizeFolderName } from '../utils/pathUtils';
 import { findReferencesToImage } from '../utils/previewRewriter';
 import { t, isRtlLanguage } from '../utils/i18n';
 import { LearnPanel } from './LearnPanel';
@@ -57,7 +60,7 @@ interface ExplorerSidebarProps {
   files: ProjectFile[];
   activeFileId: string | null;
   onSelectFile: (fileId: string) => void;
-  onCreateFile: (path: string, kind: 'text' | 'image', initialContent?: string, blob?: Blob) => void;
+  onCreateFile: (path: string, kind: FileKind, initialContent?: string, blob?: Blob) => void;
   onRenameFile: (fileId: string, newPath: string) => void;
   onDeleteFile: (fileId: string) => void;
   onRenameFolder: (oldFolderPath: string, newFolderPath: string) => void;
@@ -371,8 +374,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
       const targetPath = inlineAction.parentFolder
         ? `${inlineAction.parentFolder}/${cleanName}`
         : cleanName;
-      const isImg = isImageFile(cleanName);
-      onCreateFile(targetPath, isImg ? 'image' : 'text');
+      const kind = detectFileKind(cleanName);
+      onCreateFile(targetPath, kind);
     } else if (inlineAction.type === 'newFolder') {
       const targetPath = inlineAction.parentFolder
         ? `${inlineAction.parentFolder}/${cleanName}/.keep`
@@ -458,9 +461,21 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     setDragOverFolder(null);
   };
 
-  const getFileIcon = (fileName: string, isImage?: boolean) => {
+  const getFileIcon = (fileName: string, kindOrIsImage?: FileKind | boolean) => {
     const ext = fileName.split('.').pop()?.toLowerCase();
-    if (isImage || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'ico'].includes(ext || '')) {
+    const resolvedKind: FileKind =
+      typeof kindOrIsImage === 'string'
+        ? kindOrIsImage
+        : kindOrIsImage
+        ? 'image'
+        : detectFileKind(fileName);
+    if (resolvedKind === 'audio') {
+      return <Music className="w-4 h-4 text-pink-500 shrink-0" />;
+    }
+    if (resolvedKind === 'video') {
+      return <Film className="w-4 h-4 text-violet-500 shrink-0" />;
+    }
+    if (resolvedKind === 'image' || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'ico'].includes(ext || '')) {
       return <FileImage className="w-4 h-4 text-emerald-500 shrink-0" />;
     }
     if (ext === 'svg') {
@@ -654,7 +669,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
           className="flex items-center gap-1 px-1.5 py-1 text-xs"
           style={{ paddingInlineStart: `${depth * 12}px` }}
         >
-          {getFileIcon(node.name, file.kind === 'image')}
+          {getFileIcon(node.name, file.kind)}
           <input
             type="text"
             autoFocus
@@ -703,7 +718,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
         }`}
       >
         <div className="flex items-center gap-1.5 overflow-hidden">
-          {getFileIcon(node.name, file.kind === 'image')}
+          {getFileIcon(node.name, file.kind)}
           <span className="pc-code-ltr font-mono truncate">{node.name}</span>
         </div>
 

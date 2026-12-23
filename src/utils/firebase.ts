@@ -82,7 +82,34 @@ export async function testConnection(): Promise<void> {
   }
 }
 
+export type AuthErrorKind =
+  | 'silent'
+  | 'offline'
+  | 'popup-blocked'
+  | 'unauthorized-domain'
+  | 'unsupported-env'
+  | 'network'
+  | 'generic';
+
+export function classifyAuthError(error: unknown): AuthErrorKind {
+  const code = String((error as { code?: string })?.code || '');
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'silent';
+  }
+  if (code === 'auth/offline') return 'offline';
+  if (code === 'auth/popup-blocked') return 'popup-blocked';
+  if (code === 'auth/unauthorized-domain') return 'unauthorized-domain';
+  if (code === 'auth/operation-not-supported-in-this-environment') return 'unsupported-env';
+  if (code === 'auth/network-request-failed') return 'network';
+  return 'generic';
+}
+
 export async function signInWithGoogle(): Promise<User> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const err = new Error('Offline: internet connection required to sign in.');
+    (err as { code?: string }).code = 'auth/offline';
+    throw err;
+  }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   const cred = await signInWithPopup(auth, provider);

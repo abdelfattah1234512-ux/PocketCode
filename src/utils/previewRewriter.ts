@@ -3,11 +3,12 @@
  * Resolves relative HTML pages, CSS stylesheets, JS scripts, images, and fonts via Data URLs.
  */
 
-import { ProjectFile } from '../types/editor';
+import { ProjectFile, isBinaryFileKind } from '../types/editor';
 import { findFileByPath, cleanUrlReference, getBaseName, resolveRelativePath } from './pathUtils';
 
 const dataUrlCache = new Map<string, string>();
 const FONT_EXT_REGEX = /\.(woff2?|ttf|otf|eot)$/i;
+const MAX_INLINE_MEDIA_BYTES = 15 * 1024 * 1024; // Avoid blowing RAM with huge Data URLs
 
 export function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -19,7 +20,7 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 export function getImageDataUrl(file: ProjectFile): string | undefined {
-  if (file.kind !== 'image' && !FONT_EXT_REGEX.test(file.name)) return undefined;
+  if (!isBinaryFileKind(file.kind) && !FONT_EXT_REGEX.test(file.name)) return undefined;
   const cacheKey = `${file.id}:${file.updatedAt}`;
   return dataUrlCache.get(cacheKey);
 }
@@ -31,7 +32,10 @@ export function setImageDataUrlCache(file: ProjectFile, dataUrl: string): void {
 
 export async function warmImageDataUrls(files: ProjectFile[]): Promise<Map<string, string>> {
   const assetFiles = files.filter(
-    (f) => (f.kind === 'image' || FONT_EXT_REGEX.test(f.name)) && f.blob
+    (f) =>
+      (isBinaryFileKind(f.kind) || FONT_EXT_REGEX.test(f.name)) &&
+      f.blob &&
+      (f.kind === 'image' || f.blob.size <= MAX_INLINE_MEDIA_BYTES)
   );
 
   await Promise.all(
@@ -100,7 +104,7 @@ export function rewriteHtmlAssets(
         }
 
         const matchedFile = findFileByPath(files, rawUrl, htmlFilePath);
-        if (matchedFile && matchedFile.kind === 'image') {
+        if (matchedFile && isBinaryFileKind(matchedFile.kind)) {
           const cacheKey = `${matchedFile.id}:${matchedFile.updatedAt}`;
           const dataUrl = (dataUrls && dataUrls.get(cacheKey)) || dataUrlCache.get(cacheKey);
           if (dataUrl) {
@@ -113,6 +117,8 @@ export function rewriteHtmlAssets(
   };
 
   rewritten = replaceUrlInAttr(rewritten, /<img\b[^>]*>/gi, 'src');
+  rewritten = replaceUrlInAttr(rewritten, /<audio\b[^>]*>/gi, 'src');
+  rewritten = replaceUrlInAttr(rewritten, /<video\b[^>]*>/gi, 'src');
   rewritten = replaceUrlInAttr(rewritten, /<source\b[^>]*>/gi, 'src');
   rewritten = replaceUrlInAttr(rewritten, /<video\b[^>]*>/gi, 'poster');
 

@@ -181,7 +181,7 @@
         },
         "kind": {
           "type": "string",
-          "enum": ["text", "image"],
+          "enum": ["text", "image", "audio", "video"],
           "description": "File kind."
         },
         "content": {
