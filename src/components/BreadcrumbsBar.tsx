@@ -12,6 +12,8 @@ import {
   Sparkles,
   Code2,
   Palette,
+  History,
+  Columns2,
 } from 'lucide-react';
 import { ProjectFile, UILanguage } from '../types/editor';
 import {
@@ -26,6 +28,9 @@ interface BreadcrumbsBarProps {
   file: ProjectFile;
   onOpenQuickOpen: () => void;
   onOpenGoToSymbol: () => void;
+  onOpenTimeline?: () => void;
+  isSplitOpen?: boolean;
+  onToggleSplit?: () => void;
   isDark: boolean;
   language: UILanguage;
 }
@@ -115,6 +120,9 @@ export const BreadcrumbsBar: React.FC<BreadcrumbsBarProps> = ({
   file,
   onOpenQuickOpen,
   onOpenGoToSymbol,
+  onOpenTimeline,
+  isSplitOpen,
+  onToggleSplit,
   isDark,
   language,
 }) => {
@@ -179,6 +187,55 @@ export const BreadcrumbsBar: React.FC<BreadcrumbsBarProps> = ({
           isRtl={false}
           language={language}
         />
+      )}
+
+      {(onToggleSplit || onOpenTimeline) && file.kind === 'text' && (
+        <div className="ml-auto flex items-center gap-0.5 shrink-0">
+          {onToggleSplit && (
+            <button
+              type="button"
+              onClick={onToggleSplit}
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition shrink-0 ${
+                isSplitOpen
+                  ? isDark
+                    ? 'bg-cyan-500/20 text-cyan-300'
+                    : 'bg-sky-100 text-sky-800'
+                  : isDark
+                  ? 'text-slate-400 hover:text-cyan-300 hover:bg-slate-800'
+                  : 'text-slate-500 hover:text-cyan-700 hover:bg-slate-200'
+              }`}
+              title={
+                language === 'ar'
+                  ? isSplitOpen
+                    ? 'إغلاق تقسيم المحرر'
+                    : 'تقسيم المحرر (ملفان جنباً إلى جنب)'
+                  : isSplitOpen
+                  ? 'Close Split Editor'
+                  : 'Split Editor (Side by Side)'
+              }
+              aria-label={language === 'ar' ? 'تقسيم المحرر' : 'Toggle Split Editor'}
+            >
+              <Columns2 className="w-3 h-3 shrink-0" />
+              <span className="hidden sm:inline">{language === 'ar' ? 'تقسيم' : 'Split'}</span>
+            </button>
+          )}
+          {onOpenTimeline && (
+            <button
+              type="button"
+              onClick={onOpenTimeline}
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition shrink-0 ${
+                isDark
+                  ? 'text-slate-400 hover:text-cyan-300 hover:bg-slate-800'
+                  : 'text-slate-500 hover:text-cyan-700 hover:bg-slate-200'
+              }`}
+              title={language === 'ar' ? 'سجل التعديلات المحلي (Timeline)' : 'Local History Timeline'}
+              aria-label={language === 'ar' ? 'سجل التعديلات المحلي' : 'Local History Timeline'}
+            >
+              <History className="w-3 h-3 shrink-0" />
+              <span className="hidden sm:inline">{language === 'ar' ? 'السجل' : 'History'}</span>
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

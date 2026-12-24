@@ -11,6 +11,8 @@ import {
   Loader2,
   Music,
   Film,
+  Pin,
+  Columns2,
 } from 'lucide-react';
 import { ProjectFile, UILanguage } from '../types/editor';
 import { useCursorStatus } from '../utils/editorStores';
@@ -43,6 +45,9 @@ interface FileTabsProps {
   onCloseTab: (id: string) => void;
   onCloseOtherTabs: (id: string) => void;
   onCloseAllTabs: () => void;
+  pinnedFileIds?: Set<string>;
+  onTogglePinTab?: (id: string) => void;
+  onOpenInSplit?: (id: string) => void;
   language: UILanguage;
   isDark: boolean;
 }
@@ -57,6 +62,9 @@ export const FileTabs: React.FC<FileTabsProps> = ({
   onCloseTab,
   onCloseOtherTabs,
   onCloseAllTabs,
+  pinnedFileIds,
+  onTogglePinTab,
+  onOpenInSplit,
   language,
   isDark,
 }) => {
@@ -108,8 +116,25 @@ export const FileTabs: React.FC<FileTabsProps> = ({
     .filter((f) => f.name !== '.keep');
 
   const closeLabel = t(language, 'close');
+  const pinLabel = language === 'ar' ? 'تثبيت التبويب' : 'Pin Tab';
+  const unpinLabel = language === 'ar' ? 'إلغاء التثبيت' : 'Unpin Tab';
+  const openSplitLabel = language === 'ar' ? 'فتح في عرض منقسم' : 'Open to Side';
   const closeOthersLabel = language === 'ar' ? 'إغلاق التبويبات الأخرى' : 'Close Others';
-  const closeAllLabel = language === 'ar' ? 'إغلاق الكل' : 'Close All';
+  const closeAllLabel =
+    pinnedFileIds && pinnedFileIds.size > 0
+      ? language === 'ar'
+        ? 'إغلاق غير المثبّتة'
+        : 'Close Unpinned'
+      : language === 'ar'
+      ? 'إغلاق الكل'
+      : 'Close All';
+
+  const contextFile = tabContextMenu
+    ? files.find((f) => f.id === tabContextMenu.fileId) ?? null
+    : null;
+  const isContextPinned = tabContextMenu
+    ? Boolean(pinnedFileIds?.has(tabContextMenu.fileId))
+    : false;
 
   return (
     <div
@@ -121,6 +146,7 @@ export const FileTabs: React.FC<FileTabsProps> = ({
         {openFiles.map((file) => {
           const isActive = file.id === activeFileId;
           const isUnsaved = unsavedFileIds.has(file.id);
+          const isPinned = Boolean(pinnedFileIds?.has(file.id));
 
           return (
             <div
@@ -129,12 +155,12 @@ export const FileTabs: React.FC<FileTabsProps> = ({
               onContextMenu={(e) => {
                 e.preventDefault();
                 setTabContextMenu({
-                  x: Math.min(e.clientX, window.innerWidth - 175),
+                  x: Math.min(e.clientX, window.innerWidth - 190),
                   y: e.clientY + 10,
                   fileId: file.id,
                 });
               }}
-              className={`group relative h-7 px-2.5 rounded-t-md flex items-center gap-2 text-xs font-mono transition shrink-0 cursor-pointer ${
+              className={`group relative h-7 px-2.5 rounded-t-md flex items-center gap-1.5 text-xs font-mono transition shrink-0 cursor-pointer ${
                 isActive
                   ? isDark
                     ? 'bg-slate-900 text-white font-semibold border-t-2 border-cyan-400 shadow-xs'
@@ -150,23 +176,47 @@ export const FileTabs: React.FC<FileTabsProps> = ({
                 {file.name}
               </span>
 
-              {/* Unsaved indicator or close icon */}
+              {/* Unsaved indicator, Pin icon, or Close icon */}
               <div className="flex items-center w-4 h-4 justify-center">
-                {isUnsaved ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(file.id);
-                    }}
-                    className={`p-0.5 rounded transition group-hover:block hidden ${
-                      isDark ? 'hover:bg-slate-700/60 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-500 hover:text-slate-900'
-                    }`}
-                    title={closeLabel}
-                    aria-label={`${closeLabel} ${file.name}`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
+                {isPinned ? (
+                  onTogglePinTab ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onTogglePinTab(file.id);
+                      }}
+                      className={`p-0.5 rounded transition ${
+                        isDark
+                          ? 'text-cyan-400 hover:bg-slate-700/60 hover:text-amber-300'
+                          : 'text-cyan-600 hover:bg-slate-200 hover:text-amber-700'
+                      }`}
+                      title={unpinLabel}
+                      aria-label={`${unpinLabel} ${file.name}`}
+                    >
+                      <Pin className="w-3 h-3 rotate-45 fill-current" />
+                    </button>
+                  ) : (
+                    <Pin className="w-3 h-3 rotate-45 text-cyan-400 fill-current" />
+                  )
+                ) : isUnsaved ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab(file.id);
+                      }}
+                      className={`p-0.5 rounded transition group-hover:block hidden ${
+                        isDark ? 'hover:bg-slate-700/60 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-500 hover:text-slate-900'
+                      }`}
+                      title={closeLabel}
+                      aria-label={`${closeLabel} ${file.name}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                    <Circle className="w-2 h-2 fill-cyan-500 text-cyan-500 group-hover:hidden" />
+                  </>
                 ) : (
                   <button
                     type="button"
@@ -182,10 +232,6 @@ export const FileTabs: React.FC<FileTabsProps> = ({
                   >
                     <X className="w-3 h-3" />
                   </button>
-                )}
-
-                {isUnsaved && (
-                  <Circle className="w-2 h-2 fill-cyan-500 text-cyan-500 group-hover:hidden" />
                 )}
               </div>
             </div>
@@ -214,24 +260,56 @@ export const FileTabs: React.FC<FileTabsProps> = ({
         <div
           onClick={(e) => e.stopPropagation()}
           style={{ left: `${tabContextMenu.x}px`, top: `${tabContextMenu.y}px` }}
-          className={`fixed z-50 border rounded-xl shadow-2xl p-1 text-xs w-40 animate-in fade-in zoom-in-95 duration-100 ${
+          className={`fixed z-50 border rounded-xl shadow-2xl p-1 text-xs w-44 animate-in fade-in zoom-in-95 duration-100 ${
             isDark
               ? 'bg-slate-900 border-slate-700 text-slate-200'
               : 'bg-white border-slate-200 text-slate-800'
           }`}
         >
-          <button
-            type="button"
-            onClick={() => {
-              onCloseTab(tabContextMenu.fileId);
-              setTabContextMenu(null);
-            }}
-            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg transition ${
-              isDark ? 'text-slate-200 hover:bg-slate-800' : 'text-slate-800 hover:bg-slate-100'
-            }`}
-          >
-            <span>{closeLabel}</span>
-          </button>
+          {onTogglePinTab && (
+            <button
+              type="button"
+              onClick={() => {
+                onTogglePinTab(tabContextMenu.fileId);
+                setTabContextMenu(null);
+              }}
+              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition ${
+                isDark ? 'text-slate-200 hover:bg-slate-800' : 'text-slate-800 hover:bg-slate-100'
+              }`}
+            >
+              <Pin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span>{isContextPinned ? unpinLabel : pinLabel}</span>
+            </button>
+          )}
+          {onOpenInSplit && contextFile?.kind === 'text' && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenInSplit(tabContextMenu.fileId);
+                setTabContextMenu(null);
+              }}
+              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition ${
+                isDark ? 'text-slate-200 hover:bg-slate-800' : 'text-slate-800 hover:bg-slate-100'
+              }`}
+            >
+              <Columns2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <span>{openSplitLabel}</span>
+            </button>
+          )}
+          {!isContextPinned && (
+            <button
+              type="button"
+              onClick={() => {
+                onCloseTab(tabContextMenu.fileId);
+                setTabContextMenu(null);
+              }}
+              className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg transition ${
+                isDark ? 'text-slate-200 hover:bg-slate-800' : 'text-slate-800 hover:bg-slate-100'
+              }`}
+            >
+              <span>{closeLabel}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

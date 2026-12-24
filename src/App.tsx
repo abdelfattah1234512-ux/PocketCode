@@ -14,6 +14,17 @@ import { ImageViewer } from './components/ImageViewer';
 import { MediaViewer } from './components/MediaViewer';
 import { MarkdownPreview } from './components/MarkdownPreview';
 import { SnippetsManagerModal } from './components/SnippetsManagerModal';
+import { TimelineModal } from './components/TimelineModal';
+import { recordHistorySnapshot } from './utils/localHistory';
+import {
+  sortTabsWithPinned,
+  togglePinnedId,
+  getCloseOthersResult,
+  getCloseAllResult,
+  pickDefaultSplitFileId,
+  loadPinnedTabsMap,
+  savePinnedTabsMap,
+} from './utils/tabLayout';
 import { LivePreviewPanel } from './components/LivePreviewPanel';
 import { PreviewDrawer } from './components/PreviewDrawer';
 import { FindReplaceModal } from './components/FindReplaceModal';
@@ -126,7 +137,7 @@ import {
   deleteCloudProject,
   touchLocalLearningUpdatedAt,
 } from './utils/cloudSync';
-import { AlertTriangle, Check, X } from 'lucide-react';
+import { AlertTriangle, Check, X, ArrowLeftRight } from 'lucide-react';
 
 interface PendingUploadItem {
   file: File;
@@ -216,6 +227,7 @@ export default function App() {
   });
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSnippetsOpen, setIsSnippetsOpen] = useState(false);
+  const [isTimelineOpen, setIsTimelineOpen] = useState(false);
   const [markdownViewMode, setMarkdownViewMode] = useState<'code' | 'split' | 'preview'>('split');
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isErrorFinderOpen, setIsErrorFinderOpen] = useState(false);
@@ -243,6 +255,12 @@ export default function App() {
   } | null>(null);
 
   const editorRef = useRef<CodeEditorHandle>(null);
+  const splitEditorRef = useRef<CodeEditorHandle>(null);
+  const [pinnedByProject, setPinnedByProject] = useState<Record<string, string[]>>(() =>
+    loadPinnedTabsMap()
+  );
+  const [isSplitOpen, setIsSplitOpen] = useState(false);
+  const [splitFileId, setSplitFileId] = useState<string | null>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const learnSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cloudSettingsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -646,11 +664,29 @@ export default function App() {
   }, [learnActiveExercise, learnSandboxCode]);
 
   const displayedFiles = isLearningSandboxActive ? learnSandboxFiles : files;
-  const displayedOpenFileIds = useMemo(
-    () => (isLearningSandboxActive ? ['learn-html', 'learn-css', 'learn-js'] : openFileIds),
-    [isLearningSandboxActive, openFileIds]
-  );
+  const activePinnedSet = useMemo(() => {
+    if (isLearningSandboxActive) return new Set<string>();
+    const ids = pinnedByProject[activeProjectId] || [];
+    return new Set(ids);
+  }, [isLearningSandboxActive, pinnedByProject, activeProjectId]);
+  const displayedOpenFileIds = useMemo(() => {
+    const raw = isLearningSandboxActive ? ['learn-html', 'learn-css', 'learn-js'] : openFileIds;
+    return isLearningSandboxActive ? raw : sortTabsWithPinned(raw, activePinnedSet);
+  }, [isLearningSandboxActive, openFileIds, activePinnedSet]);
   const displayedActiveFileId = isLearningSandboxActive ? learnActiveFileId : activeFileId;
+  const splitFile = useMemo(() => {
+    if (!isSplitOpen || !splitFileId) return null;
+    const found = displayedFiles.find((f) => f.id === splitFileId && f.kind === 'text') || null;
+    if (!found || found.id === displayedActiveFileId) return null;
+    return found;
+  }, [isSplitOpen, splitFileId, displayedFiles, displayedActiveFileId]);
+  const splitCandidateFiles = useMemo(
+    () =>
+      displayedFiles.filter(
+        (f) => f.kind === 'text' && f.name !== '.keep' && f.id !== displayedActiveFileId
+      ),
+    [displayedFiles, displayedActiveFileId]
+  );
 
   const activeFile = useMemo(() => {
     if (!displayedActiveFileId) return null;
@@ -671,7 +707,8 @@ export default function App() {
   }, []);
 
   // Dirty-only persistence: saves ONLY changed files in IndexedDB, disk handle, and Firestore
-  const persistDirty = useCallback(async () => {
+  const persistDirty = useCallback(async (options?: { historySource?: 'autosave' | 'skip' }) => {
+    const historySource = options?.historySource ?? 'autosave';
     if (dirtyIdsRef.current.size === 0) {
       setUnsavedFileIds((prev) => (prev.size === 0 ? prev : new Set()));
       setIsSaving(false);
@@ -694,6 +731,20 @@ export default function App() {
 
     try {
       await saveFiles(dirtyFiles);
+      if (historySource !== 'skip') {
+        const fallbackProjId = activeProjectRef.current.id;
+        for (const df of dirtyFiles) {
+          if (df.kind === 'text' && typeof df.content === 'string') {
+            recordHistorySnapshot({
+              projectId: df.projectId || fallbackProjId,
+              fileId: df.id,
+              filePath: df.path || df.name,
+              content: df.content,
+              source: historySource,
+            }).catch(() => {});
+          }
+        }
+      }
       if (linkedDirHandleRef.current) {
         for (const df of dirtyFiles) {
           writeFileToDirectory(linkedDirHandleRef.current, df).catch(() => {});
@@ -741,6 +792,7 @@ export default function App() {
   // Flushes editor debounce buffer into React state and writes dirty files to storage immediately
   const flushAndPersistNow = useCallback(async () => {
     editorRef.current?.flush();
+    splitEditorRef.current?.flush();
     if (saveTimeoutRef.current) {
       clearTimeout(saveTimeoutRef.current);
       saveTimeoutRef.current = null;
@@ -863,6 +915,7 @@ export default function App() {
   // Manual save trigger (with optional Format on Save)
   const handleManualSave = useCallback(async () => {
     editorRef.current?.flush();
+    splitEditorRef.current?.flush();
     if (isLearningRef.current && learnExerciseRef.current && learnSandboxRef.current) {
       if (learnSaveTimeoutRef.current) {
         clearTimeout(learnSaveTimeoutRef.current);
@@ -913,7 +966,21 @@ export default function App() {
     }
 
     setIsSaving(true);
-    await persistDirty();
+    await persistDirty({ historySource: 'skip' });
+    if (activeFile && activeFile.kind === 'text') {
+      const savedContent =
+        pendingContentRef.current.get(activeFile.id) ??
+        editorRef.current?.getContent() ??
+        activeFile.content ??
+        '';
+      recordHistorySnapshot({
+        projectId: activeFile.projectId || activeProjectRef.current.id,
+        fileId: activeFile.id,
+        filePath: activeFile.path || activeFile.name,
+        content: savedContent,
+        source: 'manual',
+      }).catch(() => {});
+    }
     showToast(t(language, 'saved'));
   }, [
     activeFile,
@@ -1997,8 +2064,99 @@ export default function App() {
   };
 
   // --- Tab Management ---
+  const handleTogglePinTab = useCallback(
+    (id: string) => {
+      if (isLearningSandboxActive) return;
+      setPinnedByProject((prev) => {
+        const current = prev[activeProjectId] || [];
+        const updated = { ...prev, [activeProjectId]: togglePinnedId(current, id) };
+        savePinnedTabsMap(updated);
+        return updated;
+      });
+      if (!openFileIds.includes(id)) {
+        setOpenFileIds((prev) => [...prev, id]);
+      }
+    },
+    [isLearningSandboxActive, activeProjectId, openFileIds]
+  );
+
+  const handleToggleSplitEditor = useCallback(() => {
+    editorRef.current?.flush();
+    splitEditorRef.current?.flush();
+    if (isSplitOpen) {
+      setIsSplitOpen(false);
+      return;
+    }
+    const candidate = pickDefaultSplitFileId(
+      displayedFiles,
+      displayedOpenFileIds,
+      displayedActiveFileId
+    );
+    if (!candidate) {
+      showToast(
+        language === 'ar'
+          ? 'تحتاج إلى ملف نصي ثانٍ على الأقل لتقسيم المحرر'
+          : 'Add another text file to use Split Editor',
+        { variant: 'warning' }
+      );
+      return;
+    }
+    setSplitFileId(candidate);
+    setIsSplitOpen(true);
+  }, [isSplitOpen, displayedFiles, displayedOpenFileIds, displayedActiveFileId, language, showToast]);
+
+  const handleOpenFileInSplit = useCallback(
+    (id: string) => {
+      const target = displayedFiles.find((f) => f.id === id && f.kind === 'text');
+      if (!target) return;
+      editorRef.current?.flush();
+      splitEditorRef.current?.flush();
+      if (id === displayedActiveFileId) {
+        const other = pickDefaultSplitFileId(displayedFiles, displayedOpenFileIds, id);
+        if (!other) {
+          showToast(
+            language === 'ar'
+              ? 'تحتاج إلى ملف نصي ثانٍ لتقسيم المحرر'
+              : 'Add another text file to use Split Editor',
+            { variant: 'warning' }
+          );
+          return;
+        }
+        setSplitFileId(other);
+        setIsSplitOpen(true);
+        return;
+      }
+      setSplitFileId(id);
+      setIsSplitOpen(true);
+    },
+    [displayedFiles, displayedOpenFileIds, displayedActiveFileId, language, showToast]
+  );
+
+  const handleSwapSplitPanes = useCallback(() => {
+    if (!splitFile || !displayedActiveFileId) return;
+    editorRef.current?.flush();
+    splitEditorRef.current?.flush();
+    const prevPrimary = displayedActiveFileId;
+    const prevSecondary = splitFile.id;
+    if (isLearningSandboxActive) {
+      setLearnActiveFileId(prevSecondary);
+      setSplitFileId(prevPrimary);
+      return;
+    }
+    setActiveFileId(prevSecondary);
+    setSplitFileId(prevPrimary);
+    if (!openFileIds.includes(prevSecondary)) {
+      setOpenFileIds((prev) => [...prev, prevSecondary]);
+    }
+  }, [splitFile, displayedActiveFileId, isLearningSandboxActive, openFileIds]);
+
   const handleSelectTab = (id: string) => {
     editorRef.current?.flush();
+    splitEditorRef.current?.flush();
+    if (isSplitOpen && splitFileId === id && displayedActiveFileId && displayedActiveFileId !== id) {
+      // Swap panes so both editors never open the same file simultaneously
+      setSplitFileId(displayedActiveFileId);
+    }
     if (isLearningSandboxActive) {
       setLearnActiveFileId(id);
       return;
@@ -2014,6 +2172,15 @@ export default function App() {
 
   const handleCloseTab = (id: string) => {
     if (isLearningSandboxActive) return;
+    if (activePinnedSet.has(id)) {
+      showToast(
+        language === 'ar'
+          ? 'ألغِ تثبيت التبويب أولاً قبل إغلاقه'
+          : 'Unpin this tab before closing it',
+        { variant: 'warning' }
+      );
+      return;
+    }
     editorRef.current?.flush();
     const nextOpen = openFileIds.filter((tabId) => tabId !== id);
     setOpenFileIds(nextOpen);
@@ -2025,15 +2192,17 @@ export default function App() {
   const handleCloseOtherTabs = (id: string) => {
     if (isLearningSandboxActive) return;
     editorRef.current?.flush();
-    setOpenFileIds([id]);
+    const nextOpen = getCloseOthersResult(openFileIds, id, activePinnedSet);
+    setOpenFileIds(nextOpen);
     setActiveFileId(id);
   };
 
   const handleCloseAllTabs = () => {
     if (isLearningSandboxActive) return;
     editorRef.current?.flush();
-    setOpenFileIds([]);
-    setActiveFileId(null);
+    const nextOpen = getCloseAllResult(openFileIds, activePinnedSet);
+    setOpenFileIds(nextOpen);
+    setActiveFileId(nextOpen[0] || null);
   };
 
   // Jump to file & line/column from Problems or Project Search
@@ -2328,6 +2497,45 @@ export default function App() {
           setSettings((s) => ({ ...s, stickyScroll: s.stickyScroll === false ? true : false })),
       },
       {
+        id: 'cmd-toggle-minimap',
+        label:
+          language === 'ar'
+            ? `خريطة الكود المصغرة (${settings.showMinimap ? 'مفعّلة' : 'موقوفة'})`
+            : `Code Minimap (${settings.showMinimap ? 'ON' : 'OFF'})`,
+        category: 'View',
+        action: () => setSettings((s) => ({ ...s, showMinimap: !s.showMinimap })),
+      },
+      {
+        id: 'cmd-toggle-split-editor',
+        label:
+          language === 'ar'
+            ? isSplitOpen
+              ? 'إغلاق تقسيم المحرر'
+              : 'تقسيم المحرر (Split Editor)'
+            : isSplitOpen
+            ? 'Close Split Editor'
+            : 'Toggle Split Editor',
+        category: 'View',
+        action: handleToggleSplitEditor,
+      },
+      ...(activeFile && !isLearningSandboxActive
+        ? [
+            {
+              id: 'cmd-toggle-pin-tab',
+              label:
+                language === 'ar'
+                  ? activePinnedSet.has(activeFile.id)
+                    ? 'إلغاء تثبيت التبويب الحالي'
+                    : 'تثبيت التبويب الحالي'
+                  : activePinnedSet.has(activeFile.id)
+                  ? 'Unpin Active Tab'
+                  : 'Pin Active Tab',
+              category: 'View',
+              action: () => handleTogglePinTab(activeFile.id),
+            },
+          ]
+        : []),
+      {
         id: 'cmd-toggle-language',
         label: language === 'ar' ? 'Switch to English (LTR)' : 'التبديل إلى العربية (RTL)',
         category: 'View',
@@ -2426,6 +2634,22 @@ export default function App() {
         category: 'Editor',
         action: () => setIsSnippetsOpen(true),
       },
+      ...(activeFile && activeFile.kind === 'text'
+        ? [
+            {
+              id: 'cmd-local-history',
+              label:
+                language === 'ar'
+                  ? 'سجل التعديلات المحلي للملف (Timeline)'
+                  : 'Open File Timeline (Local History)',
+              category: 'File',
+              action: () => {
+                editorRef.current?.flush();
+                setIsTimelineOpen(true);
+              },
+            },
+          ]
+        : []),
       ...(activeFile && isMarkdownFile(activeFile.name)
         ? [
             {
@@ -2460,6 +2684,12 @@ export default function App() {
       formatActiveDocument,
       settings.wordWrap,
       settings.stickyScroll,
+      settings.showMinimap,
+      isSplitOpen,
+      isLearningSandboxActive,
+      activePinnedSet,
+      handleToggleSplitEditor,
+      handleTogglePinTab,
       settings.aiEnabled,
       settings.aiApiKey,
       handleOpenLiveChrome,
@@ -2641,6 +2871,9 @@ export default function App() {
             onCloseTab={handleCloseTab}
             onCloseOtherTabs={handleCloseOtherTabs}
             onCloseAllTabs={handleCloseAllTabs}
+            pinnedFileIds={activePinnedSet}
+            onTogglePinTab={isLearningSandboxActive ? undefined : handleTogglePinTab}
+            onOpenInSplit={handleOpenFileInSplit}
             language={language}
             isDark={isDark}
           />
@@ -2650,6 +2883,12 @@ export default function App() {
               file={activeFile}
               onOpenQuickOpen={() => setPaletteState({ isOpen: true, mode: 'quick-open' })}
               onOpenGoToSymbol={openGoToSymbol}
+              onOpenTimeline={() => {
+                editorRef.current?.flush();
+                setIsTimelineOpen(true);
+              }}
+              isSplitOpen={Boolean(splitFile)}
+              onToggleSplit={handleToggleSplitEditor}
               isDark={isDark}
               language={language}
             />
@@ -2774,20 +3013,109 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                <CodeEditor
-                  ref={editorRef}
-                  cacheKey={
-                    isLearningSandboxActive && learnActiveExercise
-                      ? `sandbox-${learnActiveExercise.id}::${activeFile.id}`
-                      : `${activeProjectId}::${activeFile.id}`
-                  }
-                  file={activeFile}
-                  allFiles={displayedFiles}
-                  onChangeContent={handleContentChange}
-                  onGoToDefinition={handleGoToDefinition}
-                  effectiveTheme={effectiveTheme}
-                  settings={settings}
-                />
+                <div className="flex-1 flex flex-col md:flex-row min-h-0 min-w-0 overflow-hidden">
+                  <div
+                    className={`flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden ${
+                      splitFile
+                        ? isDark
+                          ? 'border-b md:border-b-0 md:border-e border-slate-800'
+                          : 'border-b md:border-b-0 md:border-e border-slate-300'
+                        : ''
+                    }`}
+                  >
+                    <CodeEditor
+                      ref={editorRef}
+                      cacheKey={
+                        isLearningSandboxActive && learnActiveExercise
+                          ? `sandbox-${learnActiveExercise.id}::${activeFile.id}`
+                          : `${activeProjectId}::${activeFile.id}`
+                      }
+                      file={activeFile}
+                      allFiles={displayedFiles}
+                      onChangeContent={handleContentChange}
+                      onGoToDefinition={handleGoToDefinition}
+                      effectiveTheme={effectiveTheme}
+                      settings={settings}
+                    />
+                  </div>
+                  {splitFile && (
+                    <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+                      <div
+                        dir="ltr"
+                        className={`h-8 px-2 flex items-center justify-between gap-2 border-b shrink-0 text-xs ${
+                          isDark
+                            ? 'bg-slate-900 border-slate-800 text-slate-300'
+                            : 'bg-slate-100 border-slate-300 text-slate-700'
+                        }`}
+                      >
+                        <select
+                          aria-label={language === 'ar' ? 'ملف اللوحة الثانية' : 'Secondary pane file'}
+                          value={splitFile.id}
+                          onChange={(e) => {
+                            splitEditorRef.current?.flush();
+                            setSplitFileId(e.target.value);
+                          }}
+                          className={`min-w-0 max-w-[220px] font-mono text-[11px] rounded px-1.5 py-0.5 border outline-none ${
+                            isDark
+                              ? 'bg-slate-950 border-slate-700 text-slate-200'
+                              : 'bg-white border-slate-300 text-slate-800'
+                          }`}
+                        >
+                          {splitCandidateFiles.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.path || f.name}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={handleSwapSplitPanes}
+                            title={language === 'ar' ? 'تبديل الملفين' : 'Swap Panes'}
+                            aria-label={language === 'ar' ? 'تبديل الملفين' : 'Swap Panes'}
+                            className={`p-1 rounded transition ${
+                              isDark
+                                ? 'text-slate-400 hover:text-cyan-300 hover:bg-slate-800'
+                                : 'text-slate-500 hover:text-cyan-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              splitEditorRef.current?.flush();
+                              setIsSplitOpen(false);
+                            }}
+                            title={language === 'ar' ? 'إغلاق اللوحة' : 'Close Split Pane'}
+                            aria-label={language === 'ar' ? 'إغلاق اللوحة' : 'Close Split Pane'}
+                            className={`p-1 rounded transition ${
+                              isDark
+                                ? 'text-slate-400 hover:text-rose-400 hover:bg-slate-800'
+                                : 'text-slate-500 hover:text-rose-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <CodeEditor
+                        ref={splitEditorRef}
+                        cacheKey={
+                          isLearningSandboxActive && learnActiveExercise
+                            ? `sandbox-${learnActiveExercise.id}::${splitFile.id}`
+                            : `${activeProjectId}::${splitFile.id}`
+                        }
+                        file={splitFile}
+                        allFiles={displayedFiles}
+                        onChangeContent={handleContentChange}
+                        effectiveTheme={effectiveTheme}
+                        settings={settings}
+                        isSecondaryPane
+                      />
+                    </div>
+                  )}
+                </div>
               )
             ) : (
               <div
@@ -2917,6 +3245,68 @@ export default function App() {
         language={language}
         isDark={isDark}
       />
+
+      {/* Local History / Timeline & Diff Viewer Modal */}
+      {activeFile && activeFile.kind === 'text' && (
+        <TimelineModal
+          isOpen={isTimelineOpen}
+          onClose={() => setIsTimelineOpen(false)}
+          projectId={activeFile.projectId || activeProject.id}
+          fileId={activeFile.id}
+          filePath={activeFile.path || activeFile.name}
+          fileName={activeFile.name}
+          currentContent={
+            pendingContentRef.current.get(activeFile.id) ??
+            editorRef.current?.getContent() ??
+            activeFile.content ??
+            ''
+          }
+          onRestore={async (restoredContent) => {
+            const current =
+              pendingContentRef.current.get(activeFile.id) ??
+              editorRef.current?.getContent() ??
+              activeFile.content ??
+              '';
+            await recordHistorySnapshot({
+              projectId: activeFile.projectId || activeProject.id,
+              fileId: activeFile.id,
+              filePath: activeFile.path || activeFile.name,
+              content: current,
+              source: 'restore',
+              label:
+                language === 'ar'
+                  ? 'نسخة احتياطية قبل الاستعادة'
+                  : 'Backup before restore',
+            });
+            const now = Date.now();
+            const updatedFile: ProjectFile = {
+              ...activeFile,
+              content: restoredContent,
+              updatedAt: now,
+            };
+            pendingContentRef.current.set(activeFile.id, restoredContent);
+            dirtyIdsRef.current.add(activeFile.id);
+            setFiles((prev) =>
+              prev.map((f) => (f.id === activeFile.id ? updatedFile : f))
+            );
+            filesRef.current = filesRef.current.map((f) =>
+              f.id === activeFile.id ? updatedFile : f
+            );
+            if (editorRef.current) {
+              editorRef.current.replaceDocument(restoredContent);
+              editorRef.current.flush();
+            }
+            await persistDirty({ historySource: 'skip' });
+            showToast(
+              language === 'ar'
+                ? 'تمت استعادة النسخة وحفظ نسخة احتياطية من السابقة'
+                : 'Version restored (previous content backed up)'
+            );
+          }}
+          language={language}
+          isDark={isDark}
+        />
+      )}
 
       {/* Offline & PWA Installation Guide Modal */}
       <OfflineGuideModal

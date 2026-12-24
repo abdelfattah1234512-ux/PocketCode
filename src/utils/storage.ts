@@ -202,6 +202,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   theme: 'dark',
   editorTheme: 'auto',
   stickyScroll: true,
+  showMinimap: false,
   language: 'en',
   fontSize: 14,
   fontFamily: 'system-mono',

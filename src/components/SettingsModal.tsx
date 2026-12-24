@@ -352,6 +352,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onChange={(stickyScroll) => onUpdateSettings({ stickyScroll })}
             />
             <ToggleRow
+              label={lang === 'ar' ? 'خريطة الكود المصغرة (Minimap)' : 'Code Minimap'}
+              description={
+                lang === 'ar'
+                  ? 'عرض معاينة مصغرة للكود للتنقل السريع (اختياري)'
+                  : 'Show a compact clickable overview strip on the right edge'
+              }
+              checked={Boolean(settings.showMinimap)}
+              onChange={(showMinimap) => onUpdateSettings({ showMinimap })}
+            />
+            <ToggleRow
               label={lang === 'ar' ? 'إغلاق وتسمية وسوم HTML تلقائياً' : 'Auto-Close & Rename HTML Tags'}
               description={lang === 'ar' ? 'إغلاق وتعديل الوسم المقابل تلقائياً' : 'Automatically close and rename matching HTML tags'}
               checked={settings.autoCloseTags}

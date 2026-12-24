@@ -41,6 +41,7 @@ export interface EditorSettings {
   theme: ThemePreference;
   editorTheme?: EditorThemeId;
   stickyScroll?: boolean;
+  showMinimap?: boolean;
   language: UILanguage;
   fontSize: number; // e.g. 14, 16
   fontFamily: FontFamilyOption;

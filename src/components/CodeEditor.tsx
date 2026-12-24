@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useImperativeHandle, forwardRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useImperativeHandle, forwardRef, useCallback, useMemo } from 'react';
 import { EditorState, Compartment } from '@codemirror/state';
 import {
   EditorView,
@@ -98,6 +98,7 @@ import {
 } from '../utils/editorStores';
 import { resolveEditorTheme, type ResolvedEditorTheme } from '../utils/editorThemes';
 import { StickyScrollHeader } from './StickyScrollHeader';
+import { EditorMinimap } from './EditorMinimap';
 
 export interface CodeEditorHandle {
   insertText: (text: string, cursorOffsetDelta?: number) => void;
@@ -141,6 +142,7 @@ interface CodeEditorProps {
   effectiveTheme: 'dark' | 'light';
   settings: EditorSettings;
   cacheKey?: string;
+  isSecondaryPane?: boolean;
 }
 
 // Module-level caches keep per-file EditorState (undo/redo history, folds, selection)
@@ -178,12 +180,17 @@ export function clearPersistentEditorStateCache(prefix?: string) {
 }
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
-  ({ file, allFiles, onChangeContent, onGoToDefinition, effectiveTheme, settings, cacheKey }, ref) => {
+  ({ file, allFiles, onChangeContent, onGoToDefinition, effectiveTheme, settings, cacheKey, isSecondaryPane = false }, ref) => {
     const resolvedCacheKey = cacheKey || `${file.projectId || 'default'}::${file.id}`;
 
     const containerRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const activeCacheKeyRef = useRef<string>(resolvedCacheKey);
+    const [minimapState, setMinimapState] = useState<{
+      lines: string[];
+      scrollRatio: number;
+      viewportRatio: number;
+    }>({ lines: [], scrollRatio: 0, viewportRatio: 1 });
 
     // Keep latest props in one ref so long-lived CodeMirror closures never capture stale values
     const latestRef = useRef({
@@ -194,6 +201,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       effectiveTheme,
       settings,
       cacheKey: resolvedCacheKey,
+      isSecondaryPane,
     });
     latestRef.current = {
       file,
@@ -203,6 +211,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       effectiveTheme,
       settings,
       cacheKey: resolvedCacheKey,
+      isSecondaryPane,
     };
 
     const suppressOnChangeRef = useRef(false);
@@ -327,6 +336,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
     };
 
     const publishCursorTelemetry = (view: EditorView, maybeAutoPopup: boolean) => {
+      if (latestRef.current.isSecondaryPane) return;
       if (hasCursorStatusSubscribers()) {
         const sel = view.state.selection.main;
         const line = view.state.doc.lineAt(sel.head);
@@ -371,6 +381,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
     };
 
     const scheduleTelemetryUpdate = (view: EditorView, maybeAutoPopup: boolean) => {
+      if (latestRef.current.isSecondaryPane) return;
       // Update lightweight Ln/Col immediately via O(log n) lineAt (zero string copy)
       if (hasCursorStatusSubscribers()) {
         const sel = view.state.selection.main;
@@ -389,6 +400,20 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         if (v) publishCursorTelemetry(v, maybeAutoPopup);
       }, 120);
     };
+
+    const syncMinimapFromView = useCallback((view: EditorView | null, includeLines: boolean) => {
+      if (!view || !latestRef.current.settings.showMinimap) return;
+      const scroller = view.scrollDOM;
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const scrollRatio = maxScroll > 0 ? scroller.scrollTop / maxScroll : 0;
+      const viewportRatio =
+        scroller.scrollHeight > 0 ? scroller.clientHeight / scroller.scrollHeight : 1;
+      setMinimapState((prev) => ({
+        lines: includeLines ? view.state.doc.toJSON() : prev.lines,
+        scrollRatio,
+        viewportRatio,
+      }));
+    }, []);
 
     const buildAutocompleteExtension = (s: EditorSettings) => {
       if (!s.autocompleteEnabled) return [];
@@ -644,6 +669,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       viewRef.current = view;
 
       const publishTopLine = (v: EditorView) => {
+        if (latestRef.current.isSecondaryPane) return;
         if (!hasEditorTopLineSubscribers()) return;
         try {
           const block = v.lineBlockAtHeight(Math.max(0, v.scrollDOM.scrollTop + 4));
@@ -659,7 +685,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         scrollRafId = requestAnimationFrame(() => {
           scrollRafId = 0;
           const v = viewRef.current;
-          if (v) publishTopLine(v);
+          if (v) {
+            publishTopLine(v);
+            syncMinimapFromView(v, false);
+          }
         });
       };
       view.scrollDOM.addEventListener('scroll', handleScrollerScroll, { passive: true });
@@ -671,8 +700,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
             viewRef.current.scrollDOM.scrollTop = mountScroll.top;
             viewRef.current.scrollDOM.scrollLeft = mountScroll.left;
             publishTopLine(viewRef.current);
+            syncMinimapFromView(viewRef.current, true);
           }
         });
+      } else {
+        syncMinimapFromView(view, true);
       }
 
       publishCursorTelemetry(view, false);
@@ -745,16 +777,20 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
             if (viewRef.current && activeCacheKeyRef.current === nextKey) {
               viewRef.current.scrollDOM.scrollTop = savedScroll.top;
               viewRef.current.scrollDOM.scrollLeft = savedScroll.left;
-              try {
-                const block = viewRef.current.lineBlockAtHeight(Math.max(0, savedScroll.top + 4));
-                setEditorTopLineSnapshot(viewRef.current.state.doc.lineAt(block.from).number);
-              } catch {
-                setEditorTopLineSnapshot(1);
+              if (!latestRef.current.isSecondaryPane) {
+                try {
+                  const block = viewRef.current.lineBlockAtHeight(Math.max(0, savedScroll.top + 4));
+                  setEditorTopLineSnapshot(viewRef.current.state.doc.lineAt(block.from).number);
+                } catch {
+                  setEditorTopLineSnapshot(1);
+                }
               }
+              syncMinimapFromView(viewRef.current, true);
             }
           });
         } else {
-          setEditorTopLineSnapshot(1);
+          if (!latestRef.current.isSecondaryPane) setEditorTopLineSnapshot(1);
+          syncMinimapFromView(view, true);
         }
       }
 
@@ -1126,27 +1162,57 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       view.focus();
     }, []);
 
+    useEffect(() => {
+      if (!settings.showMinimap) return;
+      const view = viewRef.current;
+      if (!view) return;
+      const raf = requestAnimationFrame(() => syncMinimapFromView(view, true));
+      return () => cancelAnimationFrame(raf);
+    }, [settings.showMinimap, file.id, file.content, syncMinimapFromView]);
+
+    const handleMinimapJump = useCallback((ratio: number) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const scroller = view.scrollDOM;
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      scroller.scrollTop = ratio * maxScroll;
+      syncMinimapFromView(view, false);
+    }, [syncMinimapFromView]);
+
     return (
       <div
-        className={`w-full h-full overflow-hidden flex-1 relative ${
+        className={`w-full h-full overflow-hidden flex-1 flex relative ${
           resolvedTheme.isDark ? 'pc-editor-dark' : 'pc-editor-light'
         }`}
         style={{ backgroundColor: resolvedTheme.background }}
       >
-        <div
-          ref={containerRef}
-          className="w-full h-full overflow-hidden"
-          style={{ touchAction: 'pan-x pan-y' }}
-        />
-        <StickyScrollHeader
-          enabled={settings.stickyScroll !== false}
-          file={file}
-          resolvedTheme={resolvedTheme}
-          fontSize={settings.fontSize}
-          fontStack={fontStack}
-          getLineText={getLineText}
-          onJumpToLine={handleStickyJump}
-        />
+        <div className="flex-1 min-w-0 h-full overflow-hidden relative">
+          <div
+            ref={containerRef}
+            className="w-full h-full overflow-hidden"
+            style={{ touchAction: 'pan-x pan-y' }}
+          />
+          {!isSecondaryPane && (
+            <StickyScrollHeader
+              enabled={settings.stickyScroll !== false}
+              file={file}
+              resolvedTheme={resolvedTheme}
+              fontSize={settings.fontSize}
+              fontStack={fontStack}
+              getLineText={getLineText}
+              onJumpToLine={handleStickyJump}
+            />
+          )}
+        </div>
+        {settings.showMinimap && (
+          <EditorMinimap
+            lines={minimapState.lines}
+            scrollRatio={minimapState.scrollRatio}
+            viewportRatio={minimapState.viewportRatio}
+            resolvedTheme={resolvedTheme}
+            onJumpRatio={handleMinimapJump}
+          />
+        )}
       </div>
     );
   }
