@@ -219,7 +219,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   showAccessoryBar: true,
   showShortcutsBar: true,
   aiEnabled: false,
-  aiModel: 'gemini-4-hydrogen',
+  aiModel: 'gemini-3.5-flash-lite',
 };
 
 export function loadFilesFromStorage(): ProjectFile[] {
@@ -265,7 +265,11 @@ export function loadSettingsFromStorage(): EditorSettings {
   if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_SETTINGS;
   try {
     const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
-    return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
+    const merged: EditorSettings = raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
+    if (!merged.aiModel || merged.aiModel === 'gemini-4-hydrogen') {
+      merged.aiModel = DEFAULT_SETTINGS.aiModel;
+    }
+    return merged;
   } catch {
     return DEFAULT_SETTINGS;
   }

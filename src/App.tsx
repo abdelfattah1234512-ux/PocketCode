@@ -3391,7 +3391,7 @@ export default function App() {
       <AiAssistantModal
         isOpen={aiModalState.isOpen}
         onClose={() => setAiModalState((s) => ({ ...s, isOpen: false }))}
-        model={settings.aiModel || 'gemini-4-hydrogen'}
+        model={settings.aiModel || 'gemini-3.5-flash-lite'}
         languageMode={activeFile?.language || 'html'}
         uiLanguage={language}
         codeContext={activeFile?.content || ''}

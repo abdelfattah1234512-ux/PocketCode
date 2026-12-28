@@ -10,6 +10,7 @@ export interface AiAssistRequest {
   codeContext: string;
   problemMessage?: string;
   prompt?: string;
+  onChunk?: (accumulatedText: string) => void;
 }
 
 export function extractGeminiErrorMessage(status: number, bodyText: string): {
@@ -51,6 +52,7 @@ export async function runGeminiAssistant(req: AiAssistRequest): Promise<string> 
   }
 
   const modelId = (req.model || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
+  const useStream = typeof req.onChunk === 'function';
 
   let response: Response;
   try {
@@ -67,6 +69,7 @@ export async function runGeminiAssistant(req: AiAssistRequest): Promise<string> 
         codeContext: req.codeContext,
         problemMessage: req.problemMessage,
         prompt: req.prompt,
+        stream: useStream,
       }),
     });
   } catch (err) {
@@ -90,8 +93,8 @@ export async function runGeminiAssistant(req: AiAssistRequest): Promise<string> 
     if (isModelNotFound && !rawMessage.includes(modelId)) {
       throw new Error(
         isAr
-          ? `النموذج غير موجود ("${modelId}"): تحقق من اسم النموذج في الإعدادات (مثلاً gemini-4-hydrogen أو gemini-3.1-flash-lite).`
-          : `Model not found ("${modelId}"): check or edit the model ID in Settings (for example, gemini-4-hydrogen or gemini-3.1-flash-lite).`
+          ? `النموذج غير موجود ("${modelId}"): تحقق من اسم النموذج في الإعدادات (مثلاً gemini-3.5-flash-lite أو gemini-4-hydrogen).`
+          : `Model not found ("${modelId}"): check or edit the model ID in Settings (for example, gemini-3.5-flash-lite or gemini-4-hydrogen).`
       );
     }
     throw new Error(
@@ -101,8 +104,59 @@ export async function runGeminiAssistant(req: AiAssistRequest): Promise<string> 
     );
   }
 
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('text/event-stream') && response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let accumulated = '';
+
+    const processRawEvent = (rawEvent: string) => {
+      for (const line of rawEvent.split('\n')) {
+        if (!line.startsWith('data:')) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) continue;
+        let eventData: { delta?: string; done?: boolean; error?: { message?: string } };
+        try {
+          eventData = JSON.parse(jsonStr);
+        } catch {
+          continue;
+        }
+        if (eventData.error?.message) {
+          throw new Error(eventData.error.message);
+        }
+        if (eventData.delta) {
+          accumulated += eventData.delta;
+          req.onChunk?.(accumulated);
+        }
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
+
+      let sepIndex = buffer.indexOf('\n\n');
+      while (sepIndex !== -1) {
+        const rawEvent = buffer.slice(0, sepIndex);
+        buffer = buffer.slice(sepIndex + 2);
+        sepIndex = buffer.indexOf('\n\n');
+        processRawEvent(rawEvent);
+      }
+    }
+
+    if (buffer.trim()) {
+      processRawEvent(buffer);
+    }
+
+    return accumulated.trim();
+  }
+
   const data = (await response.json()) as { text?: string };
-  return (data?.text || '').trim();
+  const text = (data?.text || '').trim();
+  if (text) req.onChunk?.(text);
+  return text;
 }
 
 export function extractFirstCodeBlock(markdown: string): string {

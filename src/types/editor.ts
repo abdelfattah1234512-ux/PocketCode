@@ -35,7 +35,7 @@ export type EditorThemeId =
 export type FontFamilyOption = 'system-mono' | 'jetbrains' | 'fira';
 export type UILanguage = 'en' | 'ar';
 export type AiModelOption = string;
-export const DEFAULT_AI_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_AI_MODEL = 'gemini-3.5-flash-lite';
 
 export interface EditorSettings {
   theme: ThemePreference;

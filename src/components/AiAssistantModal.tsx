@@ -79,6 +79,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
     const reqId = ++requestIdRef.current;
     setIsLoading(true);
     setError(null);
+    setOutput('');
     try {
       const res = await runGeminiAssistant({
         model,
@@ -88,6 +89,11 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
         codeContext,
         prompt: runPrompt,
         problemMessage: runProblem || undefined,
+        onChunk: (partial) => {
+          if (reqId === requestIdRef.current) {
+            setOutput(partial);
+          }
+        },
       });
       if (reqId === requestIdRef.current) {
         setOutput(res);
@@ -261,9 +267,9 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
                 />
               </div>
 
-              {mode !== 'explain' && extractedCode && (
+              {mode !== 'explain' && !isLoading && extractedCode && (
                 <div className="flex items-center gap-2">
-                  {mode === 'generate' ? (
+                  {mode === 'generate' && (
                     <button
                       type="button"
                       onClick={() => {
@@ -275,19 +281,22 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
                       <Check className="w-3.5 h-3.5" />
                       <span>{t(uiLanguage, 'aiInsertCursor')}</span>
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onReplaceDocument(extractedCode);
-                        onClose();
-                      }}
-                      className="flex-1 min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>{t(uiLanguage, 'aiReplaceSelection')}</span>
-                    </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onReplaceDocument(extractedCode);
+                      onClose();
+                    }}
+                    className={`flex-1 min-h-[38px] px-3 py-1.5 rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 ${
+                      mode === 'generate'
+                        ? 'bg-sky-600 hover:bg-sky-500 text-white'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{t(uiLanguage, 'aiReplaceSelection')}</span>
+                  </button>
                 </div>
               )}
             </div>

@@ -462,9 +462,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     id="pc-ai-model-input"
                     type="text"
                     list="pc-ai-model-presets"
-                    value={settings.aiModel ?? 'gemini-4-hydrogen'}
+                    value={settings.aiModel ?? 'gemini-3.5-flash-lite'}
                     onChange={(e) => onUpdateSettings({ aiModel: e.target.value })}
-                    placeholder="gemini-4-hydrogen"
+                    placeholder="gemini-3.5-flash-lite"
                     className={`pc-code-ltr w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-mono outline-none ${
                       isDark
                         ? 'bg-neutral-900 border-neutral-700 text-white'
@@ -472,8 +472,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }`}
                   />
                   <datalist id="pc-ai-model-presets">
-                    <option value="gemini-4-hydrogen" />
+                    <option value="gemini-3.5-flash-lite" />
                     <option value="gemini-3.1-flash-lite" />
+                    <option value="gemini-4-hydrogen" />
                     <option value="gemini-4-argon" />
                     <option value="gemini-4-carbon" />
                   </datalist>

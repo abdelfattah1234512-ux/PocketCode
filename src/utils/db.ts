@@ -64,7 +64,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   showShortcutsBar: false,
   explorerWidth: 250,
   aiEnabled: false,
-  aiModel: 'gemini-4-hydrogen',
+  aiModel: 'gemini-3.5-flash-lite',
 };
 
 export const DEFAULT_LEARNING_PROGRESS: LearningProgress = {
@@ -408,6 +408,10 @@ export async function initializeStorage(): Promise<{
     ...DEFAULT_SETTINGS,
     ...(settingsObj?.value || {}),
   };
+  if (!settings.aiModel || settings.aiModel === 'gemini-4-hydrogen') {
+    settings.aiModel = DEFAULT_SETTINGS.aiModel;
+    await db.put('settings', { key: 'editor_settings', value: settings }).catch(() => {});
+  }
 
   return {
     activeProjectId,

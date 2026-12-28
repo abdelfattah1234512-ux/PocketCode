@@ -3,7 +3,7 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handleGeminiAssist } from './api/gemini/assist.ts';
+import { handleGeminiAssist, handleGeminiAssistStream } from './api/gemini/assist.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,6 +14,10 @@ async function startServer(): Promise<void> {
   app.use(express.json({ limit: '100kb' }));
 
   app.post('/api/gemini/assist', async (req: Request, res: Response) => {
+    if (req.body && typeof req.body === 'object' && req.body.stream === true) {
+      await handleGeminiAssistStream(req.body, res);
+      return;
+    }
     const result = await handleGeminiAssist(req.body);
     res.status(result.status).json(result.payload);
   });
