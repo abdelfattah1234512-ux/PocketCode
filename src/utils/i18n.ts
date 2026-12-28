@@ -134,10 +134,8 @@ const TRANSLATIONS = {
     aiEnableLabel: 'Enable Gemini Code Assistant',
     aiEnableDesc:
       'Optional helper for Explain Code, Fix Problem, and Generate Snippet. Editor works 100% offline without it.',
-    aiApiKeyLabel: 'Gemini API Key (stored locally on this device only)',
     aiModelLabel: 'Model ID (editable)',
     aiModelHint: 'Default: gemini-4-hydrogen. You can edit or enter any valid Gemini model ID.',
-    aiKeyMissingHint: 'AI tools remain disabled until you paste an API key above.',
     aiNeedsInternet: 'Needs internet — AI assistant is unavailable offline while the editor keeps working.',
     learnTimedOutError: 'Execution timed out after 4s (check for an infinite loop in your script).',
     learnRuntimeErrorPrefix: 'JavaScript runtime error:',
@@ -286,10 +284,8 @@ const TRANSLATIONS = {
     aiEnableLabel: 'تفعيل مساعد Gemini للكود',
     aiEnableDesc:
       'مساعد اختياري لشرح الكود وإصلاح الأخطاء وتوليد أجزاء برمجية. التطبيق يعمل بدون إنترنت بدونه.',
-    aiApiKeyLabel: 'مفتاح Gemini API (يُحفظ محلياً على جهازك فقط)',
     aiModelLabel: 'معرّف النموذج (قابل للتعديل)',
     aiModelHint: 'الافتراضي: gemini-4-hydrogen. يمكنك تعديل المعرّف أو كتابة أي نموذج صالح.',
-    aiKeyMissingHint: 'تظل ميزة الذكاء الاصطناعي معطّلة حتى تلصق مفتاح API أعلاه.',
     aiNeedsInternet: 'يحتاج إلى إنترنت — المساعد غير متاح دون اتصال بينما يستمر المحرر بالعمل.',
     learnTimedOutError: 'انتهت مهلة التشغيل (4 ثوانٍ) — تأكد من عدم وجود حلقة لانهائية في الكود.',
     learnRuntimeErrorPrefix: 'خطأ أثناء تشغيل JavaScript:',

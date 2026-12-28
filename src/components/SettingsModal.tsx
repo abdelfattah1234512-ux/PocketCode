@@ -455,25 +455,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }`}
               >
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold block">{t(lang, 'aiApiKeyLabel')}</label>
-                  <input
-                    type="password"
-                    value={settings.aiApiKey || ''}
-                    onChange={(e) => onUpdateSettings({ aiApiKey: e.target.value })}
-                    placeholder="AIza..."
-                    className={`pc-code-ltr w-full px-3 py-2 rounded-lg border text-xs font-mono outline-none ${
-                      isDark
-                        ? 'bg-neutral-900 border-neutral-700 text-white'
-                        : 'bg-white border-slate-300 text-slate-900'
-                    }`}
-                  />
-                  {!(settings.aiApiKey || '').trim() && (
-                    <p className={`text-[11px] ${isDark ? 'text-amber-300/90' : 'text-amber-700'}`}>
-                      {t(lang, 'aiKeyMissingHint')}
-                    </p>
-                  )}
-                </div>
-                <div className="space-y-1">
                   <label htmlFor="pc-ai-model-input" className="text-xs font-semibold block">
                     {t(lang, 'aiModelLabel')}
                   </label>

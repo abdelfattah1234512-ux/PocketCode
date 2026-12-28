@@ -48,6 +48,22 @@ html, body, #root {
   text-align: left !important;
 }
 
+/* Safe bidirectional text handling for mixed Arabic + English inputs and prose */
+input[dir="auto"],
+textarea[dir="auto"],
+pre[dir="auto"],
+p[dir="auto"],
+.pc-bidi-auto {
+  unicode-bidi: plaintext;
+}
+
+code,
+kbd,
+samp,
+.pc-bidi-isolate {
+  unicode-bidi: isolate;
+}
+
 /* CodeMirror 6 base overrides */
 .cm-editor {
   height: 100% !important;

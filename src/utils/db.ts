@@ -64,7 +64,6 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   showShortcutsBar: false,
   explorerWidth: 250,
   aiEnabled: false,
-  aiApiKey: '',
   aiModel: 'gemini-4-hydrogen',
 };
 

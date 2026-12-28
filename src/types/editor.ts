@@ -59,7 +59,6 @@ export interface EditorSettings {
   showShortcutsBar?: boolean;
   explorerWidth?: number; // width in px for desktop/tablet
   aiEnabled?: boolean;
-  aiApiKey?: string;
   aiModel?: AiModelOption;
 }
 

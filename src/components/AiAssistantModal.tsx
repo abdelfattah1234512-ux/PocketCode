@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Sparkles, X, Wand2, BookOpen, Wrench, Check, Loader2, WifiOff } from 'lucide-react';
-import { AiModelOption, LanguageMode, UILanguage } from '../types/editor';
+import { AiModelOption, LanguageMode, ProjectFile, UILanguage } from '../types/editor';
 import { AiTaskMode, runGeminiAssistant, extractFirstCodeBlock } from '../utils/aiAssistant';
 import { t } from '../utils/i18n';
+import { MarkdownPreview } from './MarkdownPreview';
 
 interface AiAssistantModalProps {
   isOpen: boolean;
   onClose: () => void;
-  apiKey: string;
   model: AiModelOption;
   languageMode: LanguageMode;
   uiLanguage: UILanguage;
@@ -22,7 +22,6 @@ interface AiAssistantModalProps {
 export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
   isOpen,
   onClose,
-  apiKey,
   model,
   languageMode,
   uiLanguage,
@@ -82,7 +81,6 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
     setError(null);
     try {
       const res = await runGeminiAssistant({
-        apiKey,
         model,
         mode: runMode,
         languageMode,
@@ -107,12 +105,23 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
 
   const extractedCode = output ? extractFirstCodeBlock(output) : '';
 
+  const aiOutputFile: ProjectFile = {
+    id: '__ai_output__',
+    path: 'ai-response.md',
+    name: 'ai-response.md',
+    kind: 'text',
+    language: 'markdown',
+    size: output.length,
+    updatedAt: 0,
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
+        dir={uiLanguage === 'ar' ? 'rtl' : 'ltr'}
         onClick={(e) => e.stopPropagation()}
         className={`w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden ${
           isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
@@ -170,6 +179,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
           {mode === 'fix' && (
             <input
               type="text"
+              dir="auto"
               value={problem}
               onChange={(e) => setProblem(e.target.value)}
               placeholder={uiLanguage === 'ar' ? 'وصف الخطأ المطلوب إصلاحه...' : 'Describe problem to fix...'}
@@ -184,6 +194,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
           {mode !== 'fix' && (
             <textarea
               rows={2}
+              dir="auto"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder={
@@ -227,22 +238,28 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
           </button>
 
           {error && (
-            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-500 text-xs">
+            <div dir="auto" className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-500 text-xs">
               {error}
             </div>
           )}
 
           {output && (
             <div className="space-y-2">
-              <pre
-                className={`pc-code-ltr p-3 rounded-xl border text-xs font-mono whitespace-pre-wrap break-words max-h-60 overflow-y-auto ${
+              <div
+                className={`rounded-xl border max-h-72 overflow-y-auto ${
                   isDark
                     ? 'bg-slate-950 border-slate-800 text-slate-200'
-                    : 'bg-slate-100 border-slate-300 text-slate-900'
+                    : 'bg-slate-50 border-slate-300 text-slate-900'
                 }`}
               >
-                {output}
-              </pre>
+                <MarkdownPreview
+                  file={aiOutputFile}
+                  content={output}
+                  allFiles={[]}
+                  language={uiLanguage}
+                  isDark={isDark}
+                />
+              </div>
 
               {mode !== 'explain' && extractedCode && (
                 <div className="flex items-center gap-2">

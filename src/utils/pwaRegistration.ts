@@ -43,8 +43,60 @@ export function dismissPwaUpdateBanner(): void {
   emit();
 }
 
+/**
+ * Unregisters any previously installed service worker scoped to /__preview__/
+ * or backed by the legacy /preview-sw-handler.js script.
+ */
+export async function unregisterLegacyPreviewServiceWorkers(): Promise<number> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return 0;
+
+  let unregistered = 0;
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    for (const reg of regs) {
+      let isLegacyPreview = false;
+      try {
+        const scopePath = new URL(reg.scope).pathname;
+        if (scopePath.startsWith('/__preview__')) {
+          isLegacyPreview = true;
+        }
+      } catch {
+        if (reg.scope.includes('/__preview__/')) {
+          isLegacyPreview = true;
+        }
+      }
+
+      if (!isLegacyPreview) {
+        const scriptUrls = [
+          reg.active?.scriptURL,
+          reg.waiting?.scriptURL,
+          reg.installing?.scriptURL,
+        ].filter((u): u is string => Boolean(u));
+        if (scriptUrls.some((url) => url.includes('preview-sw-handler.js'))) {
+          isLegacyPreview = true;
+        }
+      }
+
+      if (isLegacyPreview) {
+        try {
+          const ok = await reg.unregister();
+          if (ok) unregistered += 1;
+        } catch {
+          // Ignore unregister failure for an individual registration
+        }
+      }
+    }
+  } catch {
+    // Ignore if getRegistrations is unsupported or blocked
+  }
+  return unregistered;
+}
+
 export async function initPwaRegistration(): Promise<void> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+
+  // Always clean up legacy /__preview__/ workers, in both dev and production
+  void unregisterLegacyPreviewServiceWorkers();
 
   try {
     const { registerSW } = await import('virtual:pwa-register');
@@ -103,12 +155,7 @@ export async function initPwaRegistration(): Promise<void> {
 
     currentState = { ...currentState, updateServiceWorker: wrappedUpdateFn };
   } catch {
-    // Dev mode without virtual:pwa-register active — register preview SW handler gracefully
-    try {
-      await navigator.serviceWorker.register('/preview-sw-handler.js', { scope: '/__preview__/' });
-    } catch {
-      // Ignore if unsupported
-    }
+    // Dev mode without virtual:pwa-register active — nothing else to register
   }
 }
 

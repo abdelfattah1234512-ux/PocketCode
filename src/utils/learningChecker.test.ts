@@ -133,7 +133,6 @@ test('extractGeminiErrorMessage detects model not found and runGeminiAssistant e
     await assert.rejects(
       () =>
         runGeminiAssistant({
-          apiKey: 'AIzaTestKey123',
           model: 'gemini-4-hydrogen',
           mode: 'explain',
           languageMode: 'js',

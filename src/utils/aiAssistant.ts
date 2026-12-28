@@ -3,7 +3,6 @@ import { AiModelOption, DEFAULT_AI_MODEL, LanguageMode, UILanguage } from '../ty
 export type AiTaskMode = 'explain' | 'fix' | 'generate';
 
 export interface AiAssistRequest {
-  apiKey: string;
   model: AiModelOption;
   mode: AiTaskMode;
   languageMode: LanguageMode;
@@ -26,6 +25,8 @@ export function extractGeminiErrorMessage(status: number, bodyText: string): {
     }
     if (parsed?.error?.status) {
       apiStatus = String(parsed.error.status);
+    } else if (parsed?.error?.code) {
+      apiStatus = String(parsed.error.code);
     }
   } catch {
     // Plain text fallback
@@ -40,14 +41,6 @@ export function extractGeminiErrorMessage(status: number, bodyText: string): {
 
 export async function runGeminiAssistant(req: AiAssistRequest): Promise<string> {
   const isAr = req.uiLanguage === 'ar';
-  const key = (req.apiKey || '').trim();
-  if (!key) {
-    throw new Error(
-      isAr
-        ? 'يرجى إدخال مفتاح Gemini API في الإعدادات أولاً.'
-        : 'Please add your Gemini API key in Settings first.'
-    );
-  }
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error(
@@ -58,52 +51,22 @@ export async function runGeminiAssistant(req: AiAssistRequest): Promise<string> 
   }
 
   const modelId = (req.model || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
-  const replyLang = isAr ? 'Arabic (with English code terms)' : 'English';
-  let systemInstruction = '';
-
-  if (req.mode === 'explain') {
-    systemInstruction = `You are a concise coding tutor. Explain the provided ${req.languageMode.toUpperCase()} code clearly in ${replyLang}. Highlight any bugs or improvements briefly.`;
-  } else if (req.mode === 'fix') {
-    systemInstruction = `You are a precise code fixer. Return ONLY the corrected ${req.languageMode.toUpperCase()} code (inside a single fenced code block) that fixes this error cleanly without breaking surrounding structure.`;
-  } else {
-    systemInstruction = `You are a concise web code generator. Return ONLY clean ${req.languageMode.toUpperCase()} code (inside a single fenced code block) matching the user request.`;
-  }
-
-  const userParts: string[] = [];
-  if (req.problemMessage) {
-    userParts.push(`Problem reported: ${req.problemMessage}`);
-  }
-  if (req.prompt) {
-    userParts.push(`Request: ${req.prompt}`);
-  }
-  if (req.codeContext) {
-    userParts.push(
-      `Current file (${req.languageMode}):\n\`\`\`${req.languageMode}\n${req.codeContext.slice(0, 12_000)}\n\`\`\``
-    );
-  }
-
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    modelId
-  )}:generateContent`;
 
   let response: Response;
   try {
-    response = await fetch(endpoint, {
+    response = await fetch('/api/gemini/assist', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-goog-api-key': key,
       },
       body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: systemInstruction }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: userParts.join('\n\n') }],
-          },
-        ],
+        model: modelId,
+        mode: req.mode,
+        languageMode: req.languageMode,
+        uiLanguage: req.uiLanguage,
+        codeContext: req.codeContext,
+        problemMessage: req.problemMessage,
+        prompt: req.prompt,
       }),
     });
   } catch (err) {
@@ -124,7 +87,7 @@ export async function runGeminiAssistant(req: AiAssistRequest): Promise<string> 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
     const { rawMessage, isModelNotFound } = extractGeminiErrorMessage(response.status, errText);
-    if (isModelNotFound) {
+    if (isModelNotFound && !rawMessage.includes(modelId)) {
       throw new Error(
         isAr
           ? `النموذج غير موجود ("${modelId}"): تحقق من اسم النموذج في الإعدادات (مثلاً gemini-4-hydrogen أو gemini-3.1-flash-lite).`
@@ -132,17 +95,14 @@ export async function runGeminiAssistant(req: AiAssistRequest): Promise<string> 
       );
     }
     throw new Error(
-      `Gemini API (${response.status}): ${(rawMessage || response.statusText).slice(0, 220)}`
+      rawMessage
+        ? rawMessage.slice(0, 260)
+        : `Gemini API (${response.status}): ${response.statusText}`
     );
   }
 
-  const data = await response.json();
-  const text: string =
-    data?.candidates?.[0]?.content?.parts
-      ?.map((p: { text?: string }) => p.text || '')
-      .join('') || '';
-
-  return text.trim();
+  const data = (await response.json()) as { text?: string };
+  return (data?.text || '').trim();
 }
 
 export function extractFirstCodeBlock(markdown: string): string {

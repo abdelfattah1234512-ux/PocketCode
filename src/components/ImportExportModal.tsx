@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import { ProjectFile, UILanguage } from '../types/editor';
 import { buildVirtualPreviewDocument } from '../utils/previewRewriter';
-import { getLivePreviewUrl } from '../utils/previewBridge';
 import { t } from '../utils/i18n';
 
 interface ImportExportModalProps {
@@ -71,7 +70,6 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
   if (!isOpen) return null;
 
   const isAr = language === 'ar';
-  const liveUrl = getLivePreviewUrl(projectId, entryHtmlPath || 'index.html');
 
   const showStatus = (msg: string) => {
     setStatusMessage(msg);
@@ -481,24 +479,14 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
                       isDark ? 'bg-emerald-500/20 text-emerald-300' : 'bg-emerald-100 text-emerald-800'
                     }`}
                   >
-                    Live SW URL
+                    Sandboxed
                   </span>
                 </div>
-                <p className={`text-[11px] mb-2 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                <p className={`text-[11px] mb-3 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                   {isAr
-                    ? 'يفتح رابطاً حياً من IndexedDB — عدّل الكود هنا ثم اعمل Refresh فقط في تبويب المتصفح الخارجي!'
-                    : 'Opens a live project URL backed by IndexedDB — edit here, then hit Refresh in Chrome to see updates immediately.'}
+                    ? 'يفتح نسخة معزولة وآمنة من المشروع في تبويب جديد دون الوصول لبيانات المحرر.'
+                    : 'Opens an isolated sandboxed snapshot of the project in a new tab with no access to editor data.'}
                 </p>
-                <div
-                  dir="ltr"
-                  className={`mb-3 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono truncate ${
-                    isDark
-                      ? 'bg-slate-950 border-slate-800 text-emerald-300'
-                      : 'bg-white border-slate-300 text-emerald-800'
-                  }`}
-                >
-                  {liveUrl}
-                </div>
                 <div className="flex gap-2">
                   <button
                     type="button"

@@ -293,6 +293,7 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
         >
           <input
             type="text"
+            dir="auto"
             value={snapshotLabel}
             onChange={(e) => setSnapshotLabel(e.target.value)}
             onKeyDown={(e) => {

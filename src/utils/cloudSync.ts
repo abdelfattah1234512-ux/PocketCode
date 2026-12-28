@@ -21,6 +21,9 @@ import {
 } from '../types/editor';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
+  DEFAULT_STARTER_HTML,
+  DEFAULT_STARTER_CSS,
+  DEFAULT_STARTER_JS,
   getFilesForProject,
   saveFiles,
   saveLearningProgress,
@@ -31,9 +34,174 @@ import {
 const MAX_CONTENT_CHARS = 400_000;
 const PROGRESS_UPDATED_AT_KEY = 'pocketcode_learn_updated_at';
 
+const STARTER_CONTENT_BY_FILE_ID: Record<string, string> = {
+  'f-html': DEFAULT_STARTER_HTML,
+  'f-css': DEFAULT_STARTER_CSS,
+  'f-js': DEFAULT_STARTER_JS,
+};
+
 export function sanitizeFirestoreId(raw: string): string {
   const cleaned = (raw || 'id').replace(/[^a-zA-Z0-9_\-]/g, '_');
   return cleaned.slice(0, 128) || 'item';
+}
+
+/**
+ * Returns true if the file is an untouched default starter file
+ * (starter ID with content identical to DEFAULT_STARTER_HTML/CSS/JS).
+ */
+export function isPristineStarterFile(file: ProjectFile): boolean {
+  if (file.kind !== 'text' || typeof file.content !== 'string') return false;
+  const starterContent = STARTER_CONTENT_BY_FILE_ID[sanitizeFirestoreId(file.id)];
+  return starterContent !== undefined && file.content === starterContent;
+}
+
+export interface ProjectMergeOutput {
+  mergedProject: Project;
+  mergedProjectFiles: ProjectFile[];
+  filesToPushUp: ProjectFile[];
+  filesToSaveLocal: ProjectFile[];
+  filesToDeleteLocal: string[];
+}
+
+/**
+ * Merges a single project's metadata and files between local state and cloud state.
+ * When the cloud already has this project, pristine local starter files never win by
+ * timestamp and are never uploaded or kept as duplicates if missing from the cloud.
+ */
+export function mergeProjectWithCloud(params: {
+  projId: string;
+  localProj?: Project;
+  cloudProj?: Record<string, any>;
+  localFiles: ProjectFile[];
+  cloudFiles: Array<Record<string, any>>;
+  now?: number;
+}): ProjectMergeOutput {
+  const { projId, localProj, cloudProj, localFiles, cloudFiles, now = Date.now() } = params;
+  const hasCloudProj = Boolean(cloudProj);
+  const allLocalArePristineStarters =
+    hasCloudProj && localFiles.length > 0 && localFiles.every(isPristineStarterFile);
+
+  const mergedProject: Project = allLocalArePristineStarters
+    ? {
+        id: localProj?.id || String(cloudProj?.id || projId),
+        name: String(cloudProj?.name || localProj?.name || 'Project'),
+        createdAt: Number(cloudProj?.clientCreatedAt || localProj?.createdAt || now),
+        updatedAt: Number(cloudProj?.clientUpdatedAt || localProj?.updatedAt || 0),
+      }
+    : {
+        id: localProj?.id || String(cloudProj?.id || projId),
+        name:
+          cloudProj && Number(cloudProj.clientUpdatedAt || 0) > Number(localProj?.updatedAt || 0)
+            ? String(cloudProj.name || localProj?.name || 'Project')
+            : localProj?.name || String(cloudProj?.name || 'Project'),
+        createdAt: Number(localProj?.createdAt || cloudProj?.clientCreatedAt || now),
+        updatedAt: Math.max(
+          Number(localProj?.updatedAt || 0),
+          Number(cloudProj?.clientUpdatedAt || 0)
+        ),
+      };
+
+  const localFileById = new Map(localFiles.map((f) => [sanitizeFirestoreId(f.id), f]));
+  const cloudFileById = new Map(cloudFiles.map((cf) => [sanitizeFirestoreId(String(cf.id)), cf]));
+  const allFileIds = new Set([...localFileById.keys(), ...cloudFileById.keys()]);
+
+  const mergedProjectFiles: ProjectFile[] = [];
+  const filesToPushUp: ProjectFile[] = [];
+  const filesToSaveLocal: ProjectFile[] = [];
+  const filesToDeleteLocal: string[] = [];
+
+  for (const fid of allFileIds) {
+    const lf = localFileById.get(fid);
+    const cf = cloudFileById.get(fid);
+
+    if (lf && !cf) {
+      // If cloud already owns this project, drop untouched local starter files instead of
+      // re-uploading or duplicating them (e.g., if user deleted/replaced them in cloud).
+      if (hasCloudProj && isPristineStarterFile(lf)) {
+        filesToDeleteLocal.push(lf.id);
+        continue;
+      }
+      mergedProjectFiles.push(lf);
+      filesToPushUp.push(lf);
+    } else if (!lf && cf) {
+      const restored: ProjectFile = {
+        id: String(cf.id),
+        projectId: mergedProject.id,
+        path: String(cf.path || cf.name || 'index.html'),
+        name: String(cf.name || 'index.html'),
+        kind:
+          cf.kind === 'image' || cf.kind === 'audio' || cf.kind === 'video'
+            ? cf.kind
+            : 'text',
+        content:
+          cf.kind === 'text' && typeof cf.content === 'string'
+            ? cf.content
+            : cf.kind === 'image' || cf.kind === 'audio' || cf.kind === 'video'
+            ? undefined
+            : '',
+        mime: typeof cf.mime === 'string' ? cf.mime : undefined,
+        size: Number(cf.size || 0),
+        updatedAt: Number(cf.clientUpdatedAt || now),
+        language:
+          (cf.language as ProjectFile['language']) ||
+          detectLanguageFromName(String(cf.name || 'index.html')),
+      };
+      // Avoid orphan binary placeholders with no local blob
+      if (restored.kind === 'text') {
+        mergedProjectFiles.push(restored);
+        filesToSaveLocal.push(restored);
+      }
+    } else if (lf && cf) {
+      const cloudTs = Number(cf.clientUpdatedAt || 0);
+      const localTs = Number(lf.updatedAt || 0);
+      const localIsPristine = isPristineStarterFile(lf);
+      const cloudWins =
+        lf.kind === 'text' &&
+        typeof cf.content === 'string' &&
+        (localIsPristine || cloudTs > localTs);
+
+      if (cloudWins) {
+        const nextPath = String(cf.path || lf.path);
+        const nextName = String(cf.name || lf.name);
+        const nextContent = cf.content as string;
+        const nextLang =
+          (cf.language as ProjectFile['language']) ||
+          detectLanguageFromName(nextName);
+        const updatedLocal: ProjectFile = {
+          ...lf,
+          path: nextPath,
+          name: nextName,
+          content: nextContent,
+          size: nextContent.length,
+          updatedAt: cloudTs,
+          language: nextLang,
+        };
+        mergedProjectFiles.push(updatedLocal);
+        if (
+          lf.path !== nextPath ||
+          lf.name !== nextName ||
+          lf.content !== nextContent ||
+          lf.updatedAt !== cloudTs ||
+          lf.language !== nextLang
+        ) {
+          filesToSaveLocal.push(updatedLocal);
+        }
+      } else {
+        mergedProjectFiles.push(lf);
+        if (!localIsPristine && localTs > cloudTs) {
+          filesToPushUp.push(lf);
+        }
+      }
+    }
+  }
+
+  return {
+    mergedProject,
+    mergedProjectFiles,
+    filesToPushUp,
+    filesToSaveLocal,
+    filesToDeleteLocal,
+  };
 }
 
 export function sanitizeSettingsForCloud(settings: EditorSettings): Record<string, unknown> {
@@ -416,14 +584,13 @@ export async function syncAndMergeWorkspaceOnLogin(
     localState.settings
   );
 
-  // 1. Merge settings (preserve local apiKey strictly on device)
+  // 1. Merge settings (preserve local AI toggle and model choice on device)
   let mergedSettings = { ...localState.settings };
   if (cloudUserData?.settings && typeof cloudUserData.settings === 'object') {
     const cloudSettings = cloudUserData.settings as Partial<EditorSettings>;
     mergedSettings = {
       ...mergedSettings,
       ...cloudSettings,
-      aiApiKey: localState.settings.aiApiKey,
       aiEnabled: localState.settings.aiEnabled,
       aiModel: localState.settings.aiModel,
     };
@@ -539,91 +706,30 @@ export async function syncAndMergeWorkspaceOnLogin(
       }
     }
 
-    const mergedProj: Project = {
-      id: localProj?.id || String(cloudProj?.id || projId),
-      name:
-        cloudProj && Number(cloudProj.clientUpdatedAt || 0) > Number(localProj?.updatedAt || 0)
-          ? String(cloudProj.name || localProj?.name || 'Project')
-          : localProj?.name || String(cloudProj?.name || 'Project'),
-      createdAt: Number(localProj?.createdAt || cloudProj?.clientCreatedAt || Date.now()),
-      updatedAt: Math.max(
-        Number(localProj?.updatedAt || 0),
-        Number(cloudProj?.clientUpdatedAt || 0)
-      ),
-    };
+    const {
+      mergedProject: mergedProj,
+      mergedProjectFiles,
+      filesToPushUp,
+      filesToSaveLocal,
+      filesToDeleteLocal,
+    } = mergeProjectWithCloud({
+      projId,
+      localProj,
+      cloudProj,
+      localFiles,
+      cloudFiles,
+    });
+
     mergedProjects.push(mergedProj);
     await idb.put('projects', mergedProj);
 
-    // Merge files by fileId using clientUpdatedAt (preserving local Blobs for image files)
-    const localFileById = new Map(localFiles.map((f) => [sanitizeFirestoreId(f.id), f]));
-    const cloudFileById = new Map(cloudFiles.map((cf) => [sanitizeFirestoreId(String(cf.id)), cf]));
-    const allFileIds = new Set([...localFileById.keys(), ...cloudFileById.keys()]);
-
-    const mergedProjectFiles: ProjectFile[] = [];
-    const filesToPushUp: ProjectFile[] = [];
-    const filesToSaveLocal: ProjectFile[] = [];
-
-    for (const fid of allFileIds) {
-      const lf = localFileById.get(fid);
-      const cf = cloudFileById.get(fid);
-
-      if (lf && !cf) {
-        mergedProjectFiles.push(lf);
-        filesToPushUp.push(lf);
-      } else if (!lf && cf) {
-        const restored: ProjectFile = {
-          id: String(cf.id),
-          projectId: mergedProj.id,
-          path: String(cf.path || cf.name || 'index.html'),
-          name: String(cf.name || 'index.html'),
-          kind:
-            cf.kind === 'image' || cf.kind === 'audio' || cf.kind === 'video'
-              ? cf.kind
-              : 'text',
-          content:
-            cf.kind === 'text' && typeof cf.content === 'string'
-              ? cf.content
-              : cf.kind === 'image' || cf.kind === 'audio' || cf.kind === 'video'
-              ? undefined
-              : '',
-          mime: typeof cf.mime === 'string' ? cf.mime : undefined,
-          size: Number(cf.size || 0),
-          updatedAt: Number(cf.clientUpdatedAt || Date.now()),
-          language:
-            (cf.language as ProjectFile['language']) ||
-            detectLanguageFromName(String(cf.name || 'index.html')),
-        };
-        // Avoid orphan binary placeholders with no local blob
-        if (restored.kind === 'text') {
-          mergedProjectFiles.push(restored);
-          filesToSaveLocal.push(restored);
-        }
-      } else if (lf && cf) {
-        const cloudTs = Number(cf.clientUpdatedAt || 0);
-        const localTs = Number(lf.updatedAt || 0);
-        if (cloudTs > localTs && lf.kind === 'text' && typeof cf.content === 'string') {
-          const updatedLocal: ProjectFile = {
-            ...lf,
-            path: String(cf.path || lf.path),
-            name: String(cf.name || lf.name),
-            content: cf.content,
-            size: cf.content.length,
-            updatedAt: cloudTs,
-            language:
-              (cf.language as ProjectFile['language']) ||
-              detectLanguageFromName(String(cf.name || lf.name)),
-          };
-          mergedProjectFiles.push(updatedLocal);
-          filesToSaveLocal.push(updatedLocal);
-        } else {
-          mergedProjectFiles.push(lf);
-          if (localTs > cloudTs) {
-            filesToPushUp.push(lf);
-          }
-        }
+    if (filesToDeleteLocal.length > 0) {
+      const tx = idb.transaction('files', 'readwrite');
+      for (const fileId of filesToDeleteLocal) {
+        await tx.store.delete(fileId);
       }
+      await tx.done;
     }
-
     if (filesToSaveLocal.length > 0) {
       await saveFiles(filesToSaveLocal);
     }

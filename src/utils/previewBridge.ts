@@ -4,88 +4,71 @@ import { normalizePath } from './pathUtils';
 import { buildVirtualPreviewDocument } from './previewRewriter';
 
 /**
- * Ensures the live preview service worker handler is registered so
- * /__preview__/<projectId>/<file> always serves fresh IndexedDB files even in dev.
+ * Escapes text for safe insertion inside double-quoted HTML attributes (e.g., srcdoc)
+ * and text nodes (e.g., <title>).
  */
-export async function ensurePreviewServiceWorker(): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
-    return false;
-  }
-
-  try {
-    const regs = await navigator.serviceWorker.getRegistrations();
-    const existing = regs.find(
-      (r) =>
-        (r.active || r.waiting || r.installing) &&
-        (r.scope.endsWith('/__preview__/') || r.scope === `${window.location.origin}/`)
-    );
-
-    if (existing?.active) {
-      return true;
-    }
-
-    const reg = await navigator.serviceWorker.register('/preview-sw-handler.js', {
-      scope: '/__preview__/',
-    });
-
-    if (reg.active) return true;
-
-    const worker = reg.installing || reg.waiting;
-    if (!worker) return Boolean(reg.active);
-
-    return await new Promise<boolean>((resolve) => {
-      const timeout = setTimeout(() => resolve(Boolean(reg.active)), 900);
-      worker.addEventListener('statechange', () => {
-        if (worker.state === 'activated') {
-          clearTimeout(timeout);
-          resolve(true);
-        } else if (worker.state === 'redundant') {
-          clearTimeout(timeout);
-          resolve(false);
-        }
-      });
-    });
-  } catch {
-    return false;
-  }
+export function escapeHtmlAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-export function getLivePreviewUrl(projectId: string, entryHtmlPath = 'index.html'): string {
-  const cleanEntry = normalizePath(entryHtmlPath || 'index.html') || 'index.html';
-  return `/__preview__/${encodeURIComponent(projectId)}/${cleanEntry}`;
+/**
+ * Wraps user-authored HTML inside a minimal trusted page whose only interactive
+ * element is a full-screen sandboxed iframe with NO allow-same-origin.
+ * User code never runs as a top-level document on the app origin.
+ */
+export function buildSandboxedPreviewWrapperHtml(
+  userHtml: string,
+  title = 'PocketCode Preview'
+): string {
+  const safeTitle = escapeHtmlAttribute(title);
+  const safeSrcdoc = escapeHtmlAttribute(userHtml);
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="referrer" content="no-referrer">
+<title>${safeTitle}</title>
+<style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;display:block;overflow:hidden;background:#fff}</style>
+</head>
+<body>
+<iframe title="${safeTitle}" sandbox="allow-scripts allow-modals allow-forms" referrerpolicy="no-referrer" srcdoc="${safeSrcdoc}"></iframe>
+</body>
+</html>`;
 }
 
 export async function openLiveProjectInBrowser(options: {
   projectId: string;
   files: ProjectFile[];
   entryHtmlPath?: string;
-}): Promise<{ mode: 'live-sw' | 'blob-fallback'; url: string }> {
-  const { projectId, files, entryHtmlPath = 'index.html' } = options;
+  title?: string;
+}): Promise<{ mode: 'sandboxed-blob'; url: string }> {
+  const { files, entryHtmlPath = 'index.html', title } = options;
 
-  // Flush latest memory edits to IndexedDB first so Chrome immediately reads fresh code
+  // Flush latest memory edits to IndexedDB first so work is persisted
   try {
     await saveFiles(files);
   } catch {
-    // Non-fatal; fallback below handles failures
+    // Non-fatal; preview still renders from in-memory files
   }
 
-  const swReady = await ensurePreviewServiceWorker();
-  if (swReady) {
-    const url = getLivePreviewUrl(projectId, entryHtmlPath);
-    openExternalLink(url);
-    return { mode: 'live-sw', url };
-  }
-
-  // Fallback for sandboxed/headless environments without SW support
   const { html } = await buildVirtualPreviewDocument({
     files,
     entryHtmlPath,
     includeBridge: false,
   });
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+
+  const cleanEntry = normalizePath(entryHtmlPath || 'index.html') || 'index.html';
+  const wrapperHtml = buildSandboxedPreviewWrapperHtml(html, title || cleanEntry);
+  const blob = new Blob([wrapperHtml], { type: 'text/html;charset=utf-8' });
   const blobUrl = URL.createObjectURL(blob);
   openExternalLink(blobUrl);
-  return { mode: 'blob-fallback', url: blobUrl };
+  return { mode: 'sandboxed-blob', url: blobUrl };
 }
 
 function openExternalLink(url: string): void {

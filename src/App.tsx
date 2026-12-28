@@ -1634,11 +1634,11 @@ export default function App() {
       files: liveFiles,
       entryHtmlPath,
     });
-    if (res.mode === 'live-sw') {
+    if (res.mode === 'sandboxed-blob') {
       showToast(
         language === 'ar'
-          ? 'تم الفتح! أعد تحميل Chrome لتحديث التغييرات'
-          : 'Opened live URL! Refresh Chrome after edits'
+          ? 'تم الفتح في معاينة معزولة وآمنة'
+          : 'Opened in an isolated sandboxed tab'
       );
     }
   }, [flushAndPersistNow, getLiveFiles, isLearningSandboxActive, learnActiveExercise, activeProjectId, entryHtmlPath, showToast, language]);
@@ -2615,7 +2615,7 @@ export default function App() {
         category: 'File',
         action: () => setIsResetConfirmOpen(true),
       },
-      ...(settings.aiEnabled && settings.aiApiKey?.trim()
+      ...(settings.aiEnabled
         ? [
             {
               id: 'cmd-ai-assistant',
@@ -2691,7 +2691,6 @@ export default function App() {
       handleToggleSplitEditor,
       handleTogglePinTab,
       settings.aiEnabled,
-      settings.aiApiKey,
       handleOpenLiveChrome,
       fsSupported,
       handleManualSave,
@@ -2762,7 +2761,7 @@ export default function App() {
         onToggleLivePreview={() => setShowLivePreview(!showLivePreview)}
         onOpenImportExport={() => setIsImportExportOpen(true)}
         onOpenLiveChrome={handleOpenLiveChrome}
-        aiEnabled={Boolean(settings.aiEnabled && settings.aiApiKey?.trim())}
+        aiEnabled={Boolean(settings.aiEnabled)}
         onOpenAiAssistant={() => setAiModalState({ isOpen: true, mode: 'explain' })}
         cloudUser={
           firebaseUser
@@ -3329,7 +3328,7 @@ export default function App() {
           errors={validationResult.errors}
           allProblems={allProjectProblems}
           onGoToLocation={handleJumpToLocation}
-          aiEnabled={Boolean(settings.aiEnabled && settings.aiApiKey?.trim())}
+          aiEnabled={Boolean(settings.aiEnabled)}
           onFixWithAi={(problemMessage, fileId) => {
             setIsErrorFinderOpen(false);
             if (fileId !== displayedActiveFileId) {
@@ -3392,7 +3391,6 @@ export default function App() {
       <AiAssistantModal
         isOpen={aiModalState.isOpen}
         onClose={() => setAiModalState((s) => ({ ...s, isOpen: false }))}
-        apiKey={settings.aiApiKey || ''}
         model={settings.aiModel || 'gemini-4-hydrogen'}
         languageMode={activeFile?.language || 'html'}
         uiLanguage={language}

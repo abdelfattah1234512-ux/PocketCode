@@ -280,6 +280,7 @@ export const SnippetsManagerModal: React.FC<SnippetsManagerModalProps> = ({
             <Search className="w-3.5 h-3.5 text-slate-400 absolute start-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
+              dir="auto"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={isAr ? 'بحث في المقاطع...' : 'Search snippets...'}
@@ -424,6 +425,7 @@ export const SnippetsManagerModal: React.FC<SnippetsManagerModalProps> = ({
                   </label>
                   <input
                     type="text"
+                    dir="auto"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder={isAr ? 'بطاقة UI جاهزة' : 'UI Card'}
@@ -458,6 +460,7 @@ export const SnippetsManagerModal: React.FC<SnippetsManagerModalProps> = ({
                 </label>
                 <input
                   type="text"
+                  dir="auto"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder={isAr ? 'يظهر في تلميح الإكمال التلقائي' : 'Shown in autocomplete info panel'}

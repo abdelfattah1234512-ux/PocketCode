@@ -11,7 +11,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'prompt',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg', 'preview-sw-handler.js'],
+        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
           name: 'PocketCode - Offline Web IDE',
@@ -62,8 +62,7 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          importScripts: ['/preview-sw-handler.js'],
-          navigateFallbackDenylist: [/^\/__preview__\//, /^\/__\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/__preview__\//, /^\/__\//],
         },
         devOptions: {
           enabled: false,
