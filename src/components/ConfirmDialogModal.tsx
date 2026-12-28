@@ -5,6 +5,7 @@ interface ConfirmDialogModalProps {
   isOpen: boolean;
   title: string;
   description: string;
+  details?: React.ReactNode;
   confirmLabel: string;
   cancelLabel: string;
   variant?: 'danger' | 'warning' | 'primary';
@@ -17,6 +18,7 @@ export const ConfirmDialogModal: React.FC<ConfirmDialogModalProps> = ({
   isOpen,
   title,
   description,
+  details,
   confirmLabel,
   cancelLabel,
   variant = 'danger',
@@ -48,7 +50,7 @@ export const ConfirmDialogModal: React.FC<ConfirmDialogModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-sm rounded-2xl border shadow-2xl overflow-hidden ${
+        className={`w-full ${details ? 'max-w-md' : 'max-w-sm'} rounded-2xl border shadow-2xl overflow-hidden ${
           isDark
             ? 'bg-slate-900 border-slate-700 text-slate-100'
             : 'bg-white border-slate-200 text-slate-900'
@@ -79,10 +81,11 @@ export const ConfirmDialogModal: React.FC<ConfirmDialogModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4">
+        <div className="p-4 space-y-3">
           <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
             {description}
           </p>
+          {details}
         </div>
 
         <div

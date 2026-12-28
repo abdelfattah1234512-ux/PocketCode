@@ -249,3 +249,14 @@ export function formatBytes(bytes: number): string {
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
+export interface DeletionTombstone {
+  id: string;
+  type: TombstoneEntityType;
+  projectId: string;
+  fileId?: string;
+  folderPath?: string;
+  deletedAt: number;
+  synced?: boolean;
+}
+
+export type TombstoneEntityType = 'file' | 'folder' | 'project';

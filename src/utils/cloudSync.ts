@@ -13,6 +13,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  DeletionTombstone,
   EditorSettings,
   LearningProgress,
   Project,
@@ -24,12 +25,17 @@ import {
   DEFAULT_STARTER_HTML,
   DEFAULT_STARTER_CSS,
   DEFAULT_STARTER_JS,
+  getAllTombstones,
   getFilesForProject,
+  getUnsyncedTombstones,
+  markTombstonesSynced,
   saveFiles,
   saveLearningProgress,
   saveSettings,
+  saveTombstonesFromCloud,
   getDb,
 } from './db';
+import { normalizePath } from './pathUtils';
 
 const MAX_CONTENT_CHARS = 400_000;
 const PROGRESS_UPDATED_AT_KEY = 'pocketcode_learn_updated_at';
@@ -55,18 +61,89 @@ export function isPristineStarterFile(file: ProjectFile): boolean {
   return starterContent !== undefined && file.content === starterContent;
 }
 
+export interface TombstoneLookup {
+  projects: Set<string>;
+  filesByProject: Map<string, Set<string>>;
+  foldersByProject: Map<string, Set<string>>;
+}
+
+export function buildTombstoneLookup(tombstones: DeletionTombstone[] = []): TombstoneLookup {
+  const projects = new Set<string>();
+  const filesByProject = new Map<string, Set<string>>();
+  const foldersByProject = new Map<string, Set<string>>();
+
+  for (const t of tombstones) {
+    const safeProjId = sanitizeFirestoreId(t.projectId);
+    if (t.type === 'project') {
+      projects.add(safeProjId);
+    } else if (t.type === 'file' && t.fileId) {
+      let set = filesByProject.get(safeProjId);
+      if (!set) {
+        set = new Set<string>();
+        filesByProject.set(safeProjId, set);
+      }
+      set.add(sanitizeFirestoreId(t.fileId));
+    } else if (t.type === 'folder' && t.folderPath) {
+      const cleanFolder = normalizePath(t.folderPath);
+      if (!cleanFolder) continue;
+      let set = foldersByProject.get(safeProjId);
+      if (!set) {
+        set = new Set<string>();
+        foldersByProject.set(safeProjId, set);
+      }
+      set.add(cleanFolder);
+    }
+  }
+
+  return { projects, filesByProject, foldersByProject };
+}
+
+export function isProjectTombstoned(
+  projectId: string,
+  lookup: TombstoneLookup
+): boolean {
+  return lookup.projects.has(sanitizeFirestoreId(projectId));
+}
+
+export function isFileTombstoned(
+  projectId: string,
+  fileId: string,
+  filePath: string,
+  lookup: TombstoneLookup
+): boolean {
+  const safeProjId = sanitizeFirestoreId(projectId);
+  if (lookup.projects.has(safeProjId)) return true;
+
+  const fileSet = lookup.filesByProject.get(safeProjId);
+  if (fileSet && fileSet.has(sanitizeFirestoreId(fileId))) return true;
+
+  const folderSet = lookup.foldersByProject.get(safeProjId);
+  if (folderSet && filePath) {
+    const cleanPath = normalizePath(filePath);
+    for (const folder of folderSet) {
+      if (cleanPath === folder || cleanPath.startsWith(`${folder}/`)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 export interface ProjectMergeOutput {
   mergedProject: Project;
   mergedProjectFiles: ProjectFile[];
   filesToPushUp: ProjectFile[];
   filesToSaveLocal: ProjectFile[];
   filesToDeleteLocal: string[];
+  filesToDeleteCloud: string[];
 }
 
 /**
  * Merges a single project's metadata and files between local state and cloud state.
- * When the cloud already has this project, pristine local starter files never win by
- * timestamp and are never uploaded or kept as duplicates if missing from the cloud.
+ * Tombstoned items are never restored or re-uploaded and are marked for removal
+ * both locally and in the cloud. When the cloud already has this project, pristine
+ * local starter files never win by timestamp and are never uploaded or duplicated.
  */
 export function mergeProjectWithCloud(params: {
   projId: string;
@@ -74,9 +151,19 @@ export function mergeProjectWithCloud(params: {
   cloudProj?: Record<string, any>;
   localFiles: ProjectFile[];
   cloudFiles: Array<Record<string, any>>;
+  tombstones?: DeletionTombstone[];
   now?: number;
 }): ProjectMergeOutput {
-  const { projId, localProj, cloudProj, localFiles, cloudFiles, now = Date.now() } = params;
+  const {
+    projId,
+    localProj,
+    cloudProj,
+    localFiles,
+    cloudFiles,
+    tombstones = [],
+    now = Date.now(),
+  } = params;
+  const lookup = buildTombstoneLookup(tombstones);
   const hasCloudProj = Boolean(cloudProj);
   const allLocalArePristineStarters =
     hasCloudProj && localFiles.length > 0 && localFiles.every(isPristineStarterFile);
@@ -109,10 +196,24 @@ export function mergeProjectWithCloud(params: {
   const filesToPushUp: ProjectFile[] = [];
   const filesToSaveLocal: ProjectFile[] = [];
   const filesToDeleteLocal: string[] = [];
+  const filesToDeleteCloud: string[] = [];
 
   for (const fid of allFileIds) {
     const lf = localFileById.get(fid);
     const cf = cloudFileById.get(fid);
+
+    const localPath = lf ? lf.path || lf.name : '';
+    const cloudPath = cf ? String(cf.path || cf.name || '') : '';
+    const tombstonedLocally = lf ? isFileTombstoned(projId, lf.id, localPath, lookup) : false;
+    const tombstonedInCloud = cf
+      ? isFileTombstoned(projId, String(cf.id), cloudPath, lookup)
+      : false;
+
+    if (tombstonedLocally || tombstonedInCloud) {
+      if (lf) filesToDeleteLocal.push(lf.id);
+      if (cf) filesToDeleteCloud.push(String(cf.id));
+      continue;
+    }
 
     if (lf && !cf) {
       // If cloud already owns this project, drop untouched local starter files instead of
@@ -201,6 +302,7 @@ export function mergeProjectWithCloud(params: {
     filesToPushUp,
     filesToSaveLocal,
     filesToDeleteLocal,
+    filesToDeleteCloud,
   };
 }
 
@@ -554,6 +656,116 @@ export async function deleteCloudProject(uid: string, projectId: string): Promis
   }
 }
 
+function buildCloudTombstonePayload(
+  uid: string,
+  tombstone: DeletionTombstone,
+  isCreate: boolean
+): Record<string, unknown> {
+  const safeId = sanitizeFirestoreId(tombstone.id);
+  const safeProjId = sanitizeFirestoreId(tombstone.projectId);
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    uid,
+    type: tombstone.type,
+    projectId: safeProjId,
+    clientDeletedAt: Math.max(0, Number(tombstone.deletedAt || Date.now())),
+    updatedAt: serverTimestamp(),
+  };
+  if (tombstone.type === 'file' && tombstone.fileId) {
+    payload.fileId = sanitizeFirestoreId(tombstone.fileId);
+  }
+  if (tombstone.type === 'folder' && tombstone.folderPath) {
+    payload.folderPath = normalizePath(tombstone.folderPath).slice(0, 512);
+  }
+  if (isCreate) {
+    payload.createdAt = serverTimestamp();
+  }
+  return payload;
+}
+
+export async function pushPendingTombstones(uid: string): Promise<string[]> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return [];
+  const pending = await getUnsyncedTombstones();
+  if (pending.length === 0) return [];
+
+  const syncedIds: string[] = [];
+  for (const t of pending) {
+    const safeId = sanitizeFirestoreId(t.id);
+    const path = `users/${uid}/deletions/${safeId}`;
+    const ref = doc(db, 'users', uid, 'deletions', safeId);
+
+    try {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, buildCloudTombstonePayload(uid, t, true));
+      } else {
+        await updateDoc(ref, {
+          clientDeletedAt: Math.max(
+            Number(snap.data()?.clientDeletedAt || 0),
+            Number(t.deletedAt || 0)
+          ),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (t.type === 'project') {
+        await deleteCloudProject(uid, t.projectId);
+      } else if (t.type === 'file' && t.fileId) {
+        await deleteCloudFile(uid, t.projectId, t.fileId);
+      }
+
+      syncedIds.push(t.id);
+    } catch (error) {
+      // Keep tombstone unsynced so it retries when back online or on next sign-in
+      console.warn(`Failed to sync deletion tombstone ${path}:`, error);
+    }
+  }
+
+  if (syncedIds.length > 0) {
+    await markTombstonesSynced(syncedIds);
+  }
+  return syncedIds;
+}
+
+export async function fetchCloudTombstones(uid: string): Promise<DeletionTombstone[]> {
+  const deletionsPath = `users/${uid}/deletions`;
+  let docs: Array<Record<string, any>> = [];
+  try {
+    const dq = query(collection(db, 'users', uid, 'deletions'), where('uid', '==', uid));
+    const dSnap = await getDocs(dq);
+    docs = dSnap.docs.map((d) => d.data());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, deletionsPath);
+  }
+
+  const parsed: DeletionTombstone[] = [];
+  for (const d of docs) {
+    if (
+      !d ||
+      typeof d.id !== 'string' ||
+      typeof d.projectId !== 'string' ||
+      (d.type !== 'file' && d.type !== 'folder' && d.type !== 'project')
+    ) {
+      continue;
+    }
+    const item: DeletionTombstone = {
+      id: d.id,
+      type: d.type,
+      projectId: d.projectId,
+      deletedAt: Number(d.clientDeletedAt || 0),
+      synced: true,
+    };
+    if (d.type === 'file' && typeof d.fileId === 'string' && d.fileId) {
+      item.fileId = d.fileId;
+    }
+    if (d.type === 'folder' && typeof d.folderPath === 'string' && d.folderPath) {
+      item.folderPath = normalizePath(d.folderPath);
+    }
+    parsed.push(item);
+  }
+  return parsed;
+}
+
 export interface CloudSyncMergeResult {
   projects: Project[];
   activeProjectId: string;
@@ -649,6 +861,15 @@ export async function syncAndMergeWorkspaceOnLogin(
 
   await syncCloudLearningProgress(uid, mergedLearning, Math.max(localProgTs, cloudProgTs, Date.now()));
 
+  // 2.5 Sync deletion tombstones before merging projects/files so deleted items never resurrect
+  await pushPendingTombstones(uid);
+  const cloudTombstones = await fetchCloudTombstones(uid);
+  if (cloudTombstones.length > 0) {
+    await saveTombstonesFromCloud(cloudTombstones);
+  }
+  const allTombstones = await getAllTombstones();
+  const tombstoneLookup = buildTombstoneLookup(allTombstones);
+
   // 3. Fetch all cloud projects
   const projectsPath = `users/${uid}/projects`;
   let cloudProjectDocs: Array<Record<string, any>> = [];
@@ -685,6 +906,26 @@ export async function syncAndMergeWorkspaceOnLogin(
     const localProj = localProjectMap.get(projId);
     const cloudProj = cloudProjectMap.get(projId);
 
+    // Never restore or re-upload a tombstoned project; clean it up locally and in the cloud
+    if (isProjectTombstoned(projId, tombstoneLookup)) {
+      if (localProj) {
+        const delTx = idb.transaction(['projects', 'folderHandles', 'files'], 'readwrite');
+        await delTx.objectStore('projects').delete(localProj.id);
+        await delTx.objectStore('folderHandles').delete(localProj.id);
+        const fileIdx = delTx.objectStore('files').index('by_project');
+        let cursor = await fileIdx.openCursor(localProj.id);
+        while (cursor) {
+          await cursor.delete();
+          cursor = await cursor.continue();
+        }
+        await delTx.done;
+      }
+      if (cloudProj) {
+        await deleteCloudProject(uid, projId);
+      }
+      continue;
+    }
+
     const localFiles = localProj
       ? projId === sanitizeFirestoreId(localState.activeProjectId)
         ? localState.activeFiles
@@ -712,12 +953,14 @@ export async function syncAndMergeWorkspaceOnLogin(
       filesToPushUp,
       filesToSaveLocal,
       filesToDeleteLocal,
+      filesToDeleteCloud,
     } = mergeProjectWithCloud({
       projId,
       localProj,
       cloudProj,
       localFiles,
       cloudFiles,
+      tombstones: allTombstones,
     });
 
     mergedProjects.push(mergedProj);
@@ -729,6 +972,11 @@ export async function syncAndMergeWorkspaceOnLogin(
         await tx.store.delete(fileId);
       }
       await tx.done;
+    }
+    if (filesToDeleteCloud.length > 0) {
+      for (const fileId of filesToDeleteCloud) {
+        await deleteCloudFile(uid, projId, fileId);
+      }
     }
     if (filesToSaveLocal.length > 0) {
       await saveFiles(filesToSaveLocal);

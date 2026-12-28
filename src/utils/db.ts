@@ -10,12 +10,14 @@ import {
   ProjectFile,
   EditorSettings,
   LearningProgress,
+  DeletionTombstone,
+  TombstoneEntityType,
   detectLanguageFromName,
 } from '../types/editor';
 import { normalizePath, getBaseName } from './pathUtils';
 
 const DB_NAME = 'pocketcode_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export interface PocketCodeDBSchema extends DBSchema {
   projects: {
@@ -39,6 +41,11 @@ export interface PocketCodeDBSchema extends DBSchema {
   folderHandles: {
     key: string; // projectId
     value: { projectId: string; folderName: string; handle: any; updatedAt: number };
+  };
+  tombstones: {
+    key: string; // deterministic Firestore-safe id
+    value: DeletionTombstone;
+    indexes: { by_project: string };
   };
 }
 
@@ -248,10 +255,167 @@ export function getDb(): Promise<IDBPDatabase<PocketCodeDBSchema>> {
         if (!db.objectStoreNames.contains('folderHandles')) {
           db.createObjectStore('folderHandles', { keyPath: 'projectId' });
         }
+
+        if (!db.objectStoreNames.contains('tombstones')) {
+          const tombstoneStore = db.createObjectStore('tombstones', { keyPath: 'id' });
+          tombstoneStore.createIndex('by_project', 'projectId');
+        }
       },
     });
   }
   return dbPromise;
+}
+
+function sanitizeKeyPart(raw: string): string {
+  return (raw || 'id').replace(/[^a-zA-Z0-9_\-]/g, '_');
+}
+
+function stableHashHex(input: string): string {
+  let h1 = 0xdeadbeef ^ input.length;
+  let h2 = 0x41c6ce57 ^ input.length;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Generates a deterministic Firestore-safe document ID (1..128 chars, ^[a-zA-Z0-9_-]+$).
+ */
+export function makeTombstoneId(
+  type: TombstoneEntityType,
+  projectId: string,
+  target?: string
+): string {
+  const safeProj = sanitizeKeyPart(projectId);
+  if (type === 'project') {
+    const candidate = `p_${safeProj}`;
+    return candidate.length <= 128 ? candidate : `p_${stableHashHex(projectId)}`;
+  }
+  if (type === 'file') {
+    const rawFile = target || '';
+    const safeFile = sanitizeKeyPart(rawFile);
+    const candidate = `f_${safeProj}__${safeFile}`;
+    return candidate.length <= 128
+      ? candidate
+      : `f_${stableHashHex(`${projectId}::${rawFile}`)}`;
+  }
+  const normFolder = normalizePath(target || '');
+  return `d_${stableHashHex(`${projectId}::${normFolder}`)}`;
+}
+
+export function buildTombstoneRecord(input: {
+  type: TombstoneEntityType;
+  projectId: string;
+  fileId?: string;
+  folderPath?: string;
+  deletedAt?: number;
+  synced?: boolean;
+}): DeletionTombstone {
+  const deletedAt = typeof input.deletedAt === 'number' ? input.deletedAt : Date.now();
+  const safeProjectId = sanitizeKeyPart(input.projectId).slice(0, 128) || 'project';
+  const cleanFolder = input.folderPath ? normalizePath(input.folderPath).slice(0, 512) : undefined;
+  const safeFileId = input.fileId ? sanitizeKeyPart(input.fileId).slice(0, 128) : undefined;
+  const id = makeTombstoneId(
+    input.type,
+    safeProjectId,
+    input.type === 'file' ? safeFileId : cleanFolder
+  );
+  const record: DeletionTombstone = {
+    id,
+    type: input.type,
+    projectId: safeProjectId,
+    deletedAt,
+    synced: Boolean(input.synced),
+  };
+  if (input.type === 'file' && safeFileId) {
+    record.fileId = safeFileId;
+  }
+  if (input.type === 'folder' && cleanFolder) {
+    record.folderPath = cleanFolder;
+  }
+  return record;
+}
+
+export async function recordTombstone(input: {
+  type: TombstoneEntityType;
+  projectId: string;
+  fileId?: string;
+  folderPath?: string;
+  deletedAt?: number;
+  synced?: boolean;
+}): Promise<DeletionTombstone> {
+  const db = await getDb();
+  const rec = buildTombstoneRecord(input);
+  await db.put('tombstones', rec);
+  return rec;
+}
+
+export async function recordTombstones(
+  inputs: Array<{
+    type: TombstoneEntityType;
+    projectId: string;
+    fileId?: string;
+    folderPath?: string;
+    deletedAt?: number;
+    synced?: boolean;
+  }>
+): Promise<DeletionTombstone[]> {
+  if (inputs.length === 0) return [];
+  const db = await getDb();
+  const records = inputs.map(buildTombstoneRecord);
+  const tx = db.transaction('tombstones', 'readwrite');
+  for (const rec of records) {
+    await tx.store.put(rec);
+  }
+  await tx.done;
+  return records;
+}
+
+export async function getAllTombstones(): Promise<DeletionTombstone[]> {
+  const db = await getDb();
+  return db.getAll('tombstones');
+}
+
+export async function getUnsyncedTombstones(): Promise<DeletionTombstone[]> {
+  const all = await getAllTombstones();
+  return all.filter((t) => !t.synced);
+}
+
+export async function markTombstonesSynced(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction('tombstones', 'readwrite');
+  for (const id of ids) {
+    const existing = await tx.store.get(id);
+    if (existing && !existing.synced) {
+      await tx.store.put({ ...existing, synced: true });
+    }
+  }
+  await tx.done;
+}
+
+export async function saveTombstonesFromCloud(
+  tombstones: DeletionTombstone[]
+): Promise<void> {
+  if (tombstones.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction('tombstones', 'readwrite');
+  for (const t of tombstones) {
+    const existing = await tx.store.get(t.id);
+    if (!existing || t.deletedAt > existing.deletedAt || !existing.synced) {
+      await tx.store.put({
+        ...t,
+        deletedAt: Math.max(t.deletedAt, existing?.deletedAt || 0),
+        synced: true,
+      });
+    }
+  }
+  await tx.done;
 }
 
 /**
@@ -529,16 +693,21 @@ export async function renameProject(projectId: string, newName: string): Promise
 
 export async function deleteProject(projectId: string): Promise<void> {
   const db = await getDb();
-  await db.delete('projects', projectId);
-  await db.delete('folderHandles', projectId);
+  const now = Date.now();
+  const tx = db.transaction(['projects', 'folderHandles', 'files', 'tombstones'], 'readwrite');
+  await tx.objectStore('projects').delete(projectId);
+  await tx.objectStore('folderHandles').delete(projectId);
 
-  const tx = db.transaction('files', 'readwrite');
-  const index = tx.store.index('by_project');
-  let cursor = await index.openCursor(projectId);
+  const fileIndex = tx.objectStore('files').index('by_project');
+  let cursor = await fileIndex.openCursor(projectId);
   while (cursor) {
     await cursor.delete();
     cursor = await cursor.continue();
   }
+
+  await tx.objectStore('tombstones').put(
+    buildTombstoneRecord({ type: 'project', projectId, deletedAt: now, synced: false })
+  );
   await tx.done;
 }
 
@@ -563,22 +732,56 @@ export async function saveFiles(files: ProjectFile[]): Promise<void> {
   await tx.done;
 }
 
-export async function deleteFile(fileId: string): Promise<void> {
+export async function deleteFile(fileId: string, projectIdHint?: string): Promise<void> {
   const db = await getDb();
-  await db.delete('files', fileId);
+  const now = Date.now();
+  const tx = db.transaction(['files', 'tombstones'], 'readwrite');
+  const existing = await tx.objectStore('files').get(fileId);
+  await tx.objectStore('files').delete(fileId);
+  const resolvedProjectId = existing?.projectId || projectIdHint;
+  if (resolvedProjectId) {
+    await tx.objectStore('tombstones').put(
+      buildTombstoneRecord({
+        type: 'file',
+        projectId: resolvedProjectId,
+        fileId,
+        deletedAt: now,
+        synced: false,
+      })
+    );
+  }
+  await tx.done;
 }
 
-export async function deleteFiles(fileIds: string[]): Promise<void> {
+export async function deleteFiles(fileIds: string[], projectIdHint?: string): Promise<void> {
+  if (fileIds.length === 0) return;
   const db = await getDb();
-  const tx = db.transaction('files', 'readwrite');
+  const now = Date.now();
+  const tx = db.transaction(['files', 'tombstones'], 'readwrite');
+  const filesStore = tx.objectStore('files');
+  const tombstonesStore = tx.objectStore('tombstones');
   for (const id of fileIds) {
-    await tx.store.delete(id);
+    const existing = await filesStore.get(id);
+    await filesStore.delete(id);
+    const resolvedProjectId = existing?.projectId || projectIdHint;
+    if (resolvedProjectId) {
+      await tombstonesStore.put(
+        buildTombstoneRecord({
+          type: 'file',
+          projectId: resolvedProjectId,
+          fileId: id,
+          deletedAt: now,
+          synced: false,
+        })
+      );
+    }
   }
   await tx.done;
 }
 
 /**
- * Deletes every file/placeholder inside `folderPath` (e.g. "components" deletes "components/a.js" & "components/.keep").
+ * Deletes every file/placeholder inside `folderPath` (e.g. "components" deletes "components/a.js" & "components/.keep")
+ * and records tombstones for both the folder prefix and every deleted file inside it.
  */
 export async function deleteFolderPrefix(projectId: string, folderPath: string): Promise<string[]> {
   const cleanFolder = normalizePath(folderPath);
@@ -593,8 +796,15 @@ export async function deleteFolderPrefix(projectId: string, folderPath: string):
     .map((f) => f.id);
 
   if (matchingIds.length > 0) {
-    await deleteFiles(matchingIds);
+    await deleteFiles(matchingIds, projectId);
   }
+  await recordTombstone({
+    type: 'folder',
+    projectId,
+    folderPath: cleanFolder,
+    deletedAt: Date.now(),
+    synced: false,
+  });
   return matchingIds;
 }
 
@@ -664,17 +874,29 @@ export async function createProjectWithFiles(
 
 export async function resetProjectFiles(projectId: string): Promise<ProjectFile[]> {
   const db = await getDb();
+  const now = Date.now();
 
-  const delTx = db.transaction('files', 'readwrite');
-  const index = delTx.store.index('by_project');
+  const delTx = db.transaction(['files', 'tombstones'], 'readwrite');
+  const filesStore = delTx.objectStore('files');
+  const tombstonesStore = delTx.objectStore('tombstones');
+  const index = filesStore.index('by_project');
   let cursor = await index.openCursor(projectId);
   while (cursor) {
+    const deletedId = String(cursor.primaryKey);
+    await tombstonesStore.put(
+      buildTombstoneRecord({
+        type: 'file',
+        projectId,
+        fileId: deletedId,
+        deletedAt: now,
+        synced: false,
+      })
+    );
     await cursor.delete();
     cursor = await cursor.continue();
   }
   await delTx.done;
 
-  const now = Date.now();
   const starterFiles: ProjectFile[] = [
     {
       id: `f-${now}-1`,

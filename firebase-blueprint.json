@@ -219,6 +219,67 @@
         }
       },
       "required": ["id", "uid", "projectId", "path", "name", "kind", "size", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "DeletionTombstone": {
+      "title": "DeletionTombstone",
+      "description": "Owner-only deletion tombstone preventing offline-deleted or reset files, folders, and projects from resurrecting during cloud sync.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deterministic Firestore-safe tombstone ID."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase UID."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["file", "folder", "project"],
+          "description": "Kind of deleted entity."
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owning project ID of the deleted item."
+        },
+        "fileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deleted file ID (required when type is file)."
+        },
+        "folderPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Normalized deleted folder path prefix (required when type is folder)."
+        },
+        "clientDeletedAt": {
+          "type": "number",
+          "description": "Client deletion epoch ms."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["id", "uid", "type", "projectId", "clientDeletedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -229,6 +290,10 @@
     "/users/{userId}/learning/{progressId}": {
       "schema": { "$ref": "#/entities/LearningProgressDoc" },
       "description": "Owner-only learning mode progress document (`progress`)."
+    },
+    "/users/{userId}/deletions/{deletionId}": {
+      "schema": { "$ref": "#/entities/DeletionTombstone" },
+      "description": "Owner-only deletion tombstones for files, folders, and projects."
     },
     "/users/{userId}/projects/{projectId}": {
       "schema": { "$ref": "#/entities/CloudProject" },

@@ -172,6 +172,44 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDeletionTombstone(data, userId, deletionId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'type',
+          'projectId',
+          'clientDeletedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'uid',
+          'type',
+          'projectId',
+          'fileId',
+          'folderPath',
+          'clientDeletedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == deletionId
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.type is string && data.type in ['file', 'folder', 'project']
+        && isValidId(data.projectId)
+        && (!('fileId' in data) || isValidId(data.fileId))
+        && isValidOptionalString(data, 'folderPath', 512)
+        && (data.type != 'file' || ('fileId' in data && !('folderPath' in data)))
+        && (data.type != 'folder' || ('folderPath' in data && data.folderPath.size() >= 1 && !('fileId' in data)))
+        && (data.type != 'project' || (!('fileId' in data) && !('folderPath' in data)))
+        && data.clientDeletedAt is number && data.clientDeletedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function userDocExists(userId) {
       return exists(/databases/$(database)/documents/users/$(userId))
         || existsAfter(/databases/$(database)/documents/users/$(userId));
@@ -233,6 +271,31 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['stars', 'completedIds', 'currentExerciseId', 'sandboxCodeByExercise', 'clientUpdatedAt', 'updatedAt'])
           );
         allow delete: if isValidId(userId) && progressId == 'progress' && isOwner(userId);
+      }
+
+      // 4.5 Deletion Tombstones (/users/{userId}/deletions/{deletionId})
+      match /deletions/{deletionId} {
+        allow get: if isValidId(userId) && isValidId(deletionId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(deletionId)
+          && isOwner(userId)
+          && isValidDeletionTombstone(incoming(), userId, deletionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId);
+        allow update: if isValidId(userId)
+          && isValidId(deletionId)
+          && isOwner(userId)
+          && isValidDeletionTombstone(incoming(), userId, deletionId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().type == existing().type
+          && incoming().projectId == existing().projectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['clientDeletedAt', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(deletionId) && isOwner(userId);
       }
 
       // 5. User Projects (/users/{userId}/projects/{projectId})

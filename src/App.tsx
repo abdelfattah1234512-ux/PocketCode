@@ -72,6 +72,7 @@ import {
   saveFile,
   saveFiles,
   deleteFile,
+  deleteFiles,
   deleteFolderPrefix,
   renameFolderPrefix,
   saveSettings,
@@ -101,7 +102,11 @@ import {
   pickWorkspaceRootDirectory,
   createNamedProjectFolderAndSync,
   saveBackupJsonToDirectory,
-  pullFilesFromDirectory,
+  pullFilesFromDirectoryWithStats,
+  planPullFromLocalFolder,
+  DiskPullPlan,
+  MAX_SCAN_DEPTH,
+  MAX_SCAN_FILES,
   writeFileToDirectory,
   createSubfolderOnDisk,
   deletePathFromDirectory,
@@ -133,8 +138,7 @@ import {
   syncCloudFiles,
   syncCloudLearningProgress,
   syncCloudProjectMeta,
-  deleteCloudFile,
-  deleteCloudProject,
+  pushPendingTombstones,
   touchLocalLearningUpdatedAt,
 } from './utils/cloudSync';
 import { AlertTriangle, Check, X, ArrowLeftRight } from 'lucide-react';
@@ -233,6 +237,7 @@ export default function App() {
   const [isErrorFinderOpen, setIsErrorFinderOpen] = useState(false);
   const [isImportExportOpen, setIsImportExportOpen] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+  const [pendingPullPlan, setPendingPullPlan] = useState<DiskPullPlan | null>(null);
   const [aiModalState, setAiModalState] = useState<{
     isOpen: boolean;
     mode: AiTaskMode;
@@ -538,6 +543,17 @@ export default function App() {
     runCloudWorkspaceSync(firebaseUser, false);
   }, [isInitialized, firebaseUser, runCloudWorkspaceSync]);
 
+  // Retry pending offline tombstones & re-sync cleanly whenever the browser comes back online
+  useEffect(() => {
+    if (!isInitialized || !firebaseUser) return;
+    const handleOnline = () => {
+      if (manualSignInActiveRef.current) return;
+      runCloudWorkspaceSync(firebaseUser, false);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [isInitialized, firebaseUser, runCloudWorkspaceSync]);
+
   const handleSignInGoogle = useCallback(async () => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       showToast(t(language, 'authOfflineError'), { variant: 'warning' });
@@ -707,79 +723,98 @@ export default function App() {
   }, []);
 
   // Dirty-only persistence: saves ONLY changed files in IndexedDB, disk handle, and Firestore
-  const persistDirty = useCallback(async (options?: { historySource?: 'autosave' | 'skip' }) => {
-    const historySource = options?.historySource ?? 'autosave';
-    if (dirtyIdsRef.current.size === 0) {
-      setUnsavedFileIds((prev) => (prev.size === 0 ? prev : new Set()));
-      setIsSaving(false);
-      return;
-    }
-
-    const { dirtyFiles, snapshotById } = collectDirtyFilesForSave(
-      filesRef.current,
-      dirtyIdsRef.current,
-      pendingContentRef.current
-    );
-
-    if (dirtyFiles.length === 0) {
-      dirtyIdsRef.current.clear();
-      pendingContentRef.current.clear();
-      setUnsavedFileIds((prev) => (prev.size === 0 ? prev : new Set()));
-      setIsSaving(false);
-      return;
-    }
-
-    try {
-      await saveFiles(dirtyFiles);
-      if (historySource !== 'skip') {
-        const fallbackProjId = activeProjectRef.current.id;
-        for (const df of dirtyFiles) {
-          if (df.kind === 'text' && typeof df.content === 'string') {
-            recordHistorySnapshot({
-              projectId: df.projectId || fallbackProjId,
-              fileId: df.id,
-              filePath: df.path || df.name,
-              content: df.content,
-              source: historySource,
-            }).catch(() => {});
-          }
-        }
-      }
-      if (linkedDirHandleRef.current) {
-        for (const df of dirtyFiles) {
-          writeFileToDirectory(linkedDirHandleRef.current, df).catch(() => {});
-        }
+  const persistDirty = useCallback(
+    async (options?: {
+      historySource?: 'autosave' | 'manual' | 'skip';
+      historyLabel?: string;
+      skipDiskWrite?: boolean;
+      skipCloudSync?: boolean;
+    }) => {
+      const historySource = options?.historySource ?? 'autosave';
+      const historyLabel = options?.historyLabel;
+      const skipDiskWrite = Boolean(options?.skipDiskWrite);
+      const skipCloudSync = Boolean(options?.skipCloudSync);
+      if (dirtyIdsRef.current.size === 0) {
+        setUnsavedFileIds((prev) => (prev.size === 0 ? prev : new Set()));
+        setIsSaving(false);
+        return;
       }
 
-      reconcileSavedDirtyMarkers(
+      const { dirtyFiles, snapshotById } = collectDirtyFilesForSave(
+        filesRef.current,
         dirtyIdsRef.current,
-        pendingContentRef.current,
-        snapshotById,
-        dirtyFiles.map((f) => f.id)
+        pendingContentRef.current
       );
 
-      setUnsavedFileIds(dirtyIdsRef.current.size > 0 ? new Set(dirtyIdsRef.current) : new Set());
-      setIsSaving(false);
-
-      const user = cloudUserRef.current;
-      const activeProj = activeProjectRef.current;
-      const projDirtyFiles = dirtyFiles.filter((f) => f.projectId === activeProj.id);
-      if (
-        user &&
-        cloudSyncedUidRef.current === user.uid &&
-        projDirtyFiles.length > 0 &&
-        (typeof navigator === 'undefined' || navigator.onLine)
-      ) {
-        setCloudSyncStatus('syncing');
-        syncCloudFiles(user.uid, activeProj, projDirtyFiles)
-          .then(() => setCloudSyncStatus('synced'))
-          .catch(() => setCloudSyncStatus('error'));
+      if (dirtyFiles.length === 0) {
+        dirtyIdsRef.current.clear();
+        pendingContentRef.current.clear();
+        setUnsavedFileIds((prev) => (prev.size === 0 ? prev : new Set()));
+        setIsSaving(false);
+        return;
       }
-    } catch (err) {
-      console.error('Auto-save error:', err);
-      setIsSaving(false);
-    }
-  }, []);
+
+      try {
+        await saveFiles(dirtyFiles);
+        if (historySource !== 'skip') {
+          const fallbackProjId = activeProjectRef.current.id;
+          const snapshotTasks: Array<Promise<unknown>> = [];
+          for (const df of dirtyFiles) {
+            if (df.kind === 'text' && typeof df.content === 'string') {
+              snapshotTasks.push(
+                recordHistorySnapshot({
+                  projectId: df.projectId || fallbackProjId,
+                  fileId: df.id,
+                  filePath: df.path || df.name,
+                  content: df.content,
+                  source: historySource,
+                  ...(historyLabel ? { label: historyLabel } : {}),
+                }).catch(() => {})
+              );
+            }
+          }
+          if (historySource === 'manual' && snapshotTasks.length > 0) {
+            await Promise.all(snapshotTasks);
+          }
+        }
+        if (linkedDirHandleRef.current && !skipDiskWrite) {
+          for (const df of dirtyFiles) {
+            writeFileToDirectory(linkedDirHandleRef.current, df).catch(() => {});
+          }
+        }
+
+        reconcileSavedDirtyMarkers(
+          dirtyIdsRef.current,
+          pendingContentRef.current,
+          snapshotById,
+          dirtyFiles.map((f) => f.id)
+        );
+
+        setUnsavedFileIds(dirtyIdsRef.current.size > 0 ? new Set(dirtyIdsRef.current) : new Set());
+        setIsSaving(false);
+
+        const user = cloudUserRef.current;
+        const activeProj = activeProjectRef.current;
+        const projDirtyFiles = dirtyFiles.filter((f) => f.projectId === activeProj.id);
+        if (
+          !skipCloudSync &&
+          user &&
+          cloudSyncedUidRef.current === user.uid &&
+          projDirtyFiles.length > 0 &&
+          (typeof navigator === 'undefined' || navigator.onLine)
+        ) {
+          setCloudSyncStatus('syncing');
+          syncCloudFiles(user.uid, activeProj, projDirtyFiles)
+            .then(() => setCloudSyncStatus('synced'))
+            .catch(() => setCloudSyncStatus('error'));
+        }
+      } catch (err) {
+        console.error('Auto-save error:', err);
+        setIsSaving(false);
+      }
+    },
+    []
+  );
 
   const scheduleDebouncedSave = useCallback(() => {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
@@ -790,15 +825,23 @@ export default function App() {
   }, [persistDirty]);
 
   // Flushes editor debounce buffer into React state and writes dirty files to storage immediately
-  const flushAndPersistNow = useCallback(async () => {
-    editorRef.current?.flush();
-    splitEditorRef.current?.flush();
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current);
-      saveTimeoutRef.current = null;
-    }
-    await persistDirty();
-  }, [persistDirty]);
+  const flushAndPersistNow = useCallback(
+    async (options?: {
+      historySource?: 'autosave' | 'manual' | 'skip';
+      historyLabel?: string;
+      skipDiskWrite?: boolean;
+      skipCloudSync?: boolean;
+    }) => {
+      editorRef.current?.flush();
+      splitEditorRef.current?.flush();
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+        saveTimeoutRef.current = null;
+      }
+      await persistDirty(options);
+    },
+    [persistDirty]
+  );
 
   // Flush and persist when tab goes hidden or unloads (tablets / mobile browser backgrounding)
   useEffect(() => {
@@ -1429,12 +1472,8 @@ export default function App() {
       await deleteProject(projectId);
       await clearFolderHandle(projectId);
       const user = cloudUserRef.current;
-      if (
-        user &&
-        cloudSyncedUidRef.current === user.uid &&
-        (typeof navigator === 'undefined' || navigator.onLine)
-      ) {
-        deleteCloudProject(user.uid, projectId).catch(() => {});
+      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+        pushPendingTombstones(user.uid).catch(() => {});
       }
       const remaining = projects.filter((p) => p.id !== projectId);
       setProjects(remaining);
@@ -1517,7 +1556,9 @@ export default function App() {
       }
       const user = cloudUserRef.current;
       if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
-        syncCloudFiles(user.uid, activeProjectRef.current, starterFiles).catch(() => {});
+        pushPendingTombstones(user.uid)
+          .then(() => syncCloudFiles(user.uid, activeProjectRef.current, starterFiles))
+          .catch(() => {});
       }
       showToast(language === 'ar' ? 'تمت استعادة ملفات البداية' : 'Starter files restored');
     } catch (err) {
@@ -1565,32 +1606,215 @@ export default function App() {
     }
   };
 
+  const formatScanLimitWarning = (stats: DiskPullPlan['scanStats']): string => {
+    const parts: string[] = [];
+    if (stats.hitFileLimit) {
+      parts.push(
+        language === 'ar'
+          ? `تم الوصول إلى حد ${MAX_SCAN_FILES} ملفاً (تم الاحتفاظ بالملفات غير المفحوصة دون حذف)`
+          : `Reached the ${MAX_SCAN_FILES}-file scan limit (unscanned files kept safe)`
+      );
+    }
+    if (stats.hitDepthLimit) {
+      parts.push(
+        language === 'ar'
+          ? `تم تخطي مجلدات أعمق من ${MAX_SCAN_DEPTH} مستويات`
+          : `Skipped folders deeper than ${MAX_SCAN_DEPTH} levels`
+      );
+    }
+    if (stats.skippedOversizedPaths.length > 0) {
+      parts.push(
+        language === 'ar'
+          ? `تم تخطي ${stats.skippedOversizedPaths.length} ملفاً أكبر من 50MB`
+          : `Skipped ${stats.skippedOversizedPaths.length} file(s) over 50MB`
+      );
+    }
+    return parts.join(' • ');
+  };
+
   const handlePullFromLocalFolder = async () => {
     if (!linkedDirHandleRef.current || !activeProjectId) return;
     try {
-      const diskFiles = await pullFilesFromDirectory(linkedDirHandleRef.current, activeProjectId);
-      const oldIds = files.map((f) => f.id);
-      for (const id of oldIds) {
-        await deleteFile(id);
+      // 1. Flush unsaved edits to IndexedDB & history WITHOUT overwriting disk files
+      await flushAndPersistNow({
+        historySource: 'manual',
+        historyLabel:
+          language === 'ar' ? 'قبل السحب من المجلد المحلي' : 'Before pull from local folder',
+        skipDiskWrite: true,
+        skipCloudSync: true,
+      });
+
+      // 2. Scan linked folder with full limit/skip tracking
+      const { files: diskFiles, stats } = await pullFilesFromDirectoryWithStats(
+        linkedDirHandleRef.current,
+        activeProjectId
+      );
+
+      // 3. Match by path, keep existing IDs, protect skipped/limit-truncated files
+      const currentLiveFiles = overlayLiveFiles(filesRef.current, pendingContentRef.current);
+      const plan = planPullFromLocalFolder(currentLiveFiles, diskFiles, stats);
+
+      const hasChanges =
+        plan.addedFiles.length > 0 ||
+        plan.changedFiles.length > 0 ||
+        plan.removedFiles.length > 0;
+      const limitWarning = formatScanLimitWarning(stats);
+
+      if (!hasChanges) {
+        if (limitWarning) {
+          showToast(
+            language === 'ar'
+              ? `لا توجد تغييرات — ${limitWarning}`
+              : `No changes — ${limitWarning}`,
+            { variant: 'warning', durationMs: 4500 }
+          );
+        } else {
+          showToast(
+            language === 'ar'
+              ? 'لا توجد تغييرات جديدة في المجلد المحلي'
+              : 'No changes found in local folder'
+          );
+        }
+        return;
       }
-      pendingContentRef.current.clear();
-      dirtyIdsRef.current.clear();
-      await saveFiles(diskFiles);
-      setFiles(diskFiles);
-      const visible = diskFiles.filter((f) => f.name !== '.keep');
-      const nextIds = visible.map((f) => f.id);
-      setOpenFileIds(nextIds);
-      const indexHtml = visible.find((f) => f.name.toLowerCase() === 'index.html');
-      const targetActive = indexHtml || visible[0];
-      setActiveFileId(targetActive ? targetActive.id : null);
-      if (targetActive && targetActive.id === activeFileId && typeof targetActive.content === 'string') {
-        editorRef.current?.replaceDocument(targetActive.content);
-      }
-      warmImageDataUrls(diskFiles);
-      showToast(language === 'ar' ? 'تمت المزامنة من القرص' : 'Synced from disk folder');
+
+      // 4. Ask user to confirm exact list of additions, changes, and removals
+      setPendingPullPlan(plan);
     } catch (err) {
       console.error('Pull from folder error:', err);
       showToast(language === 'ar' ? 'يرجى منح صلاحية القراءة للمجلد' : 'Folder permission denied');
+    }
+  };
+
+  const handleConfirmPullFromLocalFolder = async () => {
+    const plan = pendingPullPlan;
+    setPendingPullPlan(null);
+    if (!plan || !activeProjectId) return;
+
+    try {
+      // Flush any edits made while the confirmation dialog was open (never overwrite disk)
+      await flushAndPersistNow({
+        historySource: 'manual',
+        historyLabel:
+          language === 'ar' ? 'قبل السحب من المجلد المحلي' : 'Before pull from local folder',
+        skipDiskWrite: true,
+        skipCloudSync: true,
+      });
+
+      const snapshotLabel =
+        language === 'ar' ? 'قبل السحب من المجلد المحلي' : 'Before pull from local folder';
+      const now = Date.now();
+      const snapshotTargets: ProjectFile[] = [];
+      for (const cf of plan.changedFiles) {
+        const prev = plan.previousById.get(cf.id);
+        if (prev && prev.kind === 'text' && typeof prev.content === 'string') {
+          snapshotTargets.push(prev);
+        }
+      }
+      for (const rf of plan.removedFiles) {
+        if (rf.kind === 'text' && typeof rf.content === 'string') {
+          snapshotTargets.push(rf);
+        }
+      }
+      if (snapshotTargets.length > 0) {
+        await Promise.all(
+          snapshotTargets.map((prev) =>
+            recordHistorySnapshot({
+              projectId: prev.projectId || activeProjectId,
+              fileId: prev.id,
+              filePath: prev.path || prev.name,
+              content: prev.content || '',
+              source: 'manual',
+              label: snapshotLabel,
+              now,
+            }).catch(() => {})
+          )
+        );
+      }
+
+      const removedIds = plan.removedFiles.map((f) => f.id);
+      const toSave = [...plan.addedFiles, ...plan.changedFiles];
+
+      // Clear pending/dirty state for modified or removed IDs
+      for (const id of removedIds) {
+        pendingContentRef.current.delete(id);
+        dirtyIdsRef.current.delete(id);
+      }
+      for (const f of toSave) {
+        pendingContentRef.current.delete(f.id);
+        dirtyIdsRef.current.delete(f.id);
+      }
+      setUnsavedFileIds(new Set(dirtyIdsRef.current));
+
+      if (removedIds.length > 0) {
+        await deleteFiles(removedIds, activeProjectId);
+      }
+      if (toSave.length > 0) {
+        await saveFiles(toSave);
+      }
+
+      setFiles(plan.nextFiles);
+      const removedSet = new Set(removedIds);
+      const visible = plan.nextFiles.filter((f) => f.name !== '.keep');
+      const visibleIds = visible.map((f) => f.id);
+
+      setOpenFileIds((prev) => {
+        const kept = prev.filter((id) => !removedSet.has(id) && visibleIds.includes(id));
+        if (kept.length > 0) return kept;
+        return visibleIds;
+      });
+
+      const changedById = new Map(plan.changedFiles.map((f) => [f.id, f]));
+      if (activeFileId && removedSet.has(activeFileId)) {
+        const indexHtml = visible.find((f) => f.name.toLowerCase() === 'index.html');
+        const nextActive = indexHtml || visible[0];
+        setActiveFileId(nextActive ? nextActive.id : null);
+      } else if (activeFileId && changedById.has(activeFileId)) {
+        const updatedActive = changedById.get(activeFileId);
+        if (updatedActive && updatedActive.kind === 'text' && typeof updatedActive.content === 'string') {
+          editorRef.current?.replaceDocument(updatedActive.content);
+        }
+      } else if (!activeFileId && visible[0]) {
+        const indexHtml = visible.find((f) => f.name.toLowerCase() === 'index.html');
+        setActiveFileId((indexHtml || visible[0]).id);
+      }
+
+      if (splitFileId && changedById.has(splitFileId)) {
+        const updatedSplit = changedById.get(splitFileId);
+        if (updatedSplit && updatedSplit.kind === 'text' && typeof updatedSplit.content === 'string') {
+          splitEditorRef.current?.replaceDocument(updatedSplit.content);
+        }
+      }
+
+      warmImageDataUrls(plan.nextFiles);
+
+      // Sync deletions (tombstones) first, then upload added/changed files
+      const user = cloudUserRef.current;
+      if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
+        pushPendingTombstones(user.uid)
+          .then(() =>
+            toSave.length > 0
+              ? syncCloudFiles(user.uid, activeProjectRef.current, toSave)
+              : undefined
+          )
+          .catch(() => {});
+      }
+
+      const limitWarning = formatScanLimitWarning(plan.scanStats);
+      const summary =
+        language === 'ar'
+          ? `تمت المزامنة: +${plan.addedFiles.length} إضافة، ~${plan.changedFiles.length} تعديل، -${plan.removedFiles.length} حذف`
+          : `Synced: +${plan.addedFiles.length} added, ~${plan.changedFiles.length} changed, -${plan.removedFiles.length} removed`;
+      showToast(limitWarning ? `${summary} (${limitWarning})` : summary, {
+        variant: limitWarning ? 'warning' : 'success',
+        durationMs: limitWarning ? 5000 : 3000,
+      });
+    } catch (err) {
+      console.error('Pull apply error:', err);
+      showToast(
+        language === 'ar' ? 'تعذر تطبيق التغييرات من المجلد المحلي' : 'Failed to apply disk changes',
+        { variant: 'error' }
+      );
     }
   };
 
@@ -1725,7 +1949,10 @@ export default function App() {
   const handleRenameFile = async (fileId: string, newPath: string) => {
     const oldFile = filesRef.current.find((f) => f.id === fileId);
     if (!oldFile) return;
+    const oldCleanPath = normalizePath(oldFile.path || oldFile.name);
     const cleanPath = normalizePath(newPath);
+    if (!cleanPath || cleanPath === oldCleanPath) return;
+
     const baseName = getBaseName(cleanPath);
     const pendingContent = pendingContentRef.current.get(fileId);
     const updated: ProjectFile = {
@@ -1742,8 +1969,12 @@ export default function App() {
     await saveFile(updated);
 
     if (linkedDirHandleRef.current) {
-      deletePathFromDirectory(linkedDirHandleRef.current, oldFile.path || oldFile.name).catch(() => {});
-      writeFileToDirectory(linkedDirHandleRef.current, updated).catch(() => {});
+      const handle = linkedDirHandleRef.current;
+      writeFileToDirectory(handle, updated)
+        .then((wrote) => {
+          if (wrote) return deletePathFromDirectory(handle, oldCleanPath);
+        })
+        .catch(() => {});
     }
     const user = cloudUserRef.current;
     if (
@@ -1759,13 +1990,13 @@ export default function App() {
     const target = files.find((f) => f.id === fileId);
     dirtyIdsRef.current.delete(fileId);
     pendingContentRef.current.delete(fileId);
-    await deleteFile(fileId);
+    await deleteFile(fileId, activeProjectId || target?.projectId);
     setFiles((prev) => prev.filter((f) => f.id !== fileId));
     setOpenFileIds((prev) => prev.filter((id) => id !== fileId));
 
     const user = cloudUserRef.current;
     if (user && activeProjectId && (typeof navigator === 'undefined' || navigator.onLine)) {
-      deleteCloudFile(user.uid, activeProjectId, fileId).catch(() => {});
+      pushPendingTombstones(user.uid).catch(() => {});
     }
 
     if (linkedDirHandleRef.current && target) {
@@ -1796,9 +2027,7 @@ export default function App() {
 
     const user = cloudUserRef.current;
     if (user && (typeof navigator === 'undefined' || navigator.onLine)) {
-      for (const id of deletedIds) {
-        deleteCloudFile(user.uid, activeProjectId, id).catch(() => {});
-      }
+      pushPendingTombstones(user.uid).catch(() => {});
     }
 
     if (linkedDirHandleRef.current) {
@@ -1867,15 +2096,21 @@ export default function App() {
   };
 
   const handleMoveFile = async (fileId: string, targetFolderPath: string) => {
-    const targetFile = files.find((f) => f.id === fileId);
+    const targetFile = filesRef.current.find((f) => f.id === fileId);
     if (!targetFile) return;
 
-    const newPath = targetFolderPath ? `${targetFolderPath}/${targetFile.name}` : targetFile.name;
+    const oldCleanPath = normalizePath(targetFile.path || targetFile.name);
+    const cleanFolder = targetFolderPath ? normalizePath(targetFolderPath) : '';
+    const newPath = cleanFolder ? `${cleanFolder}/${targetFile.name}` : targetFile.name;
     const clean = normalizePath(newPath);
+    if (!clean || clean === oldCleanPath) return;
 
+    const pendingContent = pendingContentRef.current.get(fileId);
     const updated: ProjectFile = {
       ...targetFile,
       path: clean,
+      content: pendingContent !== undefined ? pendingContent : targetFile.content,
+      size: pendingContent !== undefined ? pendingContent.length : targetFile.size,
       updatedAt: Date.now(),
     };
 
@@ -1886,8 +2121,12 @@ export default function App() {
       syncCloudFiles(user.uid, activeProjectRef.current, [updated]).catch(() => {});
     }
     if (linkedDirHandleRef.current) {
-      deletePathFromDirectory(linkedDirHandleRef.current, targetFile.path || targetFile.name).catch(() => {});
-      writeFileToDirectory(linkedDirHandleRef.current, updated).catch(() => {});
+      const handle = linkedDirHandleRef.current;
+      writeFileToDirectory(handle, updated)
+        .then((wrote) => {
+          if (wrote) return deletePathFromDirectory(handle, oldCleanPath);
+        })
+        .catch(() => {});
     }
   };
 
@@ -3384,6 +3623,131 @@ export default function App() {
           handleResetProject();
         }}
         onCancel={() => setIsResetConfirmOpen(false)}
+        isDark={isDark}
+      />
+
+      {/* Pull from Local Folder Diff Confirmation Modal */}
+      <ConfirmDialogModal
+        isOpen={Boolean(pendingPullPlan)}
+        title={
+          language === 'ar'
+            ? 'تأكيد السحب من المجلد المحلي'
+            : 'Confirm Pull from Local Folder'
+        }
+        description={
+          language === 'ar'
+            ? 'سيتم حفظ نسخة احتياطية في السجل المحلي قبل تطبيق التغييرات التالية. الملفات المخفية والمجلدات المتجاهلة وملفات .keep لن تُحذف أبداً.'
+            : 'A snapshot will be saved to Local History before applying these changes. Hidden files, ignored folders, and .keep markers will never be removed.'
+        }
+        details={
+          pendingPullPlan ? (
+            <div className="space-y-2.5 max-h-64 overflow-y-auto text-[11px] font-mono">
+              {(pendingPullPlan.scanStats.hitFileLimit ||
+                pendingPullPlan.scanStats.hitDepthLimit ||
+                pendingPullPlan.scanStats.skippedOversizedPaths.length > 0) && (
+                <div
+                  className={`p-2 rounded-lg border font-sans text-[11px] leading-snug ${
+                    isDark
+                      ? 'bg-amber-950/50 border-amber-700/60 text-amber-200'
+                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  {formatScanLimitWarning(pendingPullPlan.scanStats)}
+                  {pendingPullPlan.scanStats.skippedOversizedPaths.length > 0 && (
+                    <div className="mt-1 font-mono text-[10px] opacity-85 truncate">
+                      {pendingPullPlan.scanStats.skippedOversizedPaths.slice(0, 5).join(', ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {pendingPullPlan.addedFiles.length > 0 && (
+                <div>
+                  <div className="font-sans font-semibold text-emerald-500 mb-1">
+                    {language === 'ar'
+                      ? `ستُضاف (${pendingPullPlan.addedFiles.length})`
+                      : `Added (${pendingPullPlan.addedFiles.length})`}
+                  </div>
+                  <ul className="space-y-0.5 ps-2">
+                    {pendingPullPlan.addedFiles.slice(0, 30).map((f) => (
+                      <li key={f.id} className="text-emerald-400 truncate">
+                        + {f.path || f.name}
+                      </li>
+                    ))}
+                    {pendingPullPlan.addedFiles.length > 30 && (
+                      <li className="text-slate-400 font-sans">
+                        {language === 'ar'
+                          ? `... و${pendingPullPlan.addedFiles.length - 30} ملفات أخرى`
+                          : `... and ${pendingPullPlan.addedFiles.length - 30} more`}
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              )}
+
+              {pendingPullPlan.changedFiles.length > 0 && (
+                <div>
+                  <div className="font-sans font-semibold text-amber-500 mb-1">
+                    {language === 'ar'
+                      ? `ستُعدّل (${pendingPullPlan.changedFiles.length})`
+                      : `Changed (${pendingPullPlan.changedFiles.length})`}
+                  </div>
+                  <ul className="space-y-0.5 ps-2">
+                    {pendingPullPlan.changedFiles.slice(0, 30).map((f) => (
+                      <li key={f.id} className="text-amber-400 truncate">
+                        ~ {f.path || f.name}
+                      </li>
+                    ))}
+                    {pendingPullPlan.changedFiles.length > 30 && (
+                      <li className="text-slate-400 font-sans">
+                        {language === 'ar'
+                          ? `... و${pendingPullPlan.changedFiles.length - 30} ملفات أخرى`
+                          : `... and ${pendingPullPlan.changedFiles.length - 30} more`}
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              )}
+
+              {pendingPullPlan.removedFiles.length > 0 && (
+                <div>
+                  <div className="font-sans font-semibold text-rose-500 mb-1">
+                    {language === 'ar'
+                      ? `ستُحذف (${pendingPullPlan.removedFiles.length})`
+                      : `Removed (${pendingPullPlan.removedFiles.length})`}
+                  </div>
+                  <ul className="space-y-0.5 ps-2">
+                    {pendingPullPlan.removedFiles.slice(0, 30).map((f) => (
+                      <li key={f.id} className="text-rose-400 truncate">
+                        - {f.path || f.name}
+                      </li>
+                    ))}
+                    {pendingPullPlan.removedFiles.length > 30 && (
+                      <li className="text-slate-400 font-sans">
+                        {language === 'ar'
+                          ? `... و${pendingPullPlan.removedFiles.length - 30} ملفات أخرى`
+                          : `... and ${pendingPullPlan.removedFiles.length - 30} more`}
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              )}
+
+              {pendingPullPlan.preservedSkippedFiles.length > 0 && (
+                <div className={`font-sans text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  {language === 'ar'
+                    ? `تم الاحتفاظ بـ ${pendingPullPlan.preservedSkippedFiles.length} ملفاً محمياً (مخفية / متجاهلة / أكبر من الحد).`
+                    : `Kept ${pendingPullPlan.preservedSkippedFiles.length} protected/skipped file(s) untouched.`}
+                </div>
+              )}
+            </div>
+          ) : undefined
+        }
+        confirmLabel={language === 'ar' ? 'تطبيق المزامنة' : 'Apply Sync'}
+        cancelLabel={t(language, 'cancel')}
+        variant={pendingPullPlan && pendingPullPlan.removedFiles.length > 0 ? 'danger' : 'warning'}
+        onConfirm={handleConfirmPullFromLocalFolder}
+        onCancel={() => setPendingPullPlan(null)}
         isDark={isDark}
       />
 

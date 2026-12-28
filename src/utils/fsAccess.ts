@@ -15,8 +15,185 @@ import {
 
 export const WORKSPACE_ROOT_HANDLE_KEY = '__workspace_root__';
 
-const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', '.next', '.cache', '.vscode']);
-const IGNORED_FILES = new Set(['.DS_Store', 'Thumbs.db']);
+export const MAX_SCAN_DEPTH = 8;
+export const MAX_SCAN_FILES = 400;
+export const MAX_SCAN_FILE_BYTES = 50 * 1024 * 1024;
+
+export const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', '.next', '.cache', '.vscode']);
+export const IGNORED_FILES = new Set(['.DS_Store', 'Thumbs.db']);
+
+export interface DiskScanStats {
+  hitDepthLimit: boolean;
+  hitFileLimit: boolean;
+  skippedOversizedPaths: string[];
+  skippedDepthCount: number;
+  skippedFileLimitCount: number;
+  skippedHiddenCount: number;
+  skippedIgnoredDirCount: number;
+}
+
+export interface DiskPullPlan {
+  addedFiles: ProjectFile[];
+  changedFiles: ProjectFile[];
+  unchangedFiles: ProjectFile[];
+  removedFiles: ProjectFile[];
+  preservedSkippedFiles: ProjectFile[];
+  nextFiles: ProjectFile[];
+  scanStats: DiskScanStats;
+  previousById: Map<string, ProjectFile>;
+}
+
+export function createEmptyDiskScanStats(): DiskScanStats {
+  return {
+    hitDepthLimit: false,
+    hitFileLimit: false,
+    skippedOversizedPaths: [],
+    skippedDepthCount: 0,
+    skippedFileLimitCount: 0,
+    skippedHiddenCount: 0,
+    skippedIgnoredDirCount: 0,
+  };
+}
+
+/**
+ * Returns true when a project file would be skipped by the disk scanner
+ * (hidden files/folders, .keep, ignored dirs/files, >50MB, depth > 8, or oversized on disk).
+ * Such files must never be removed during Pull from Local Folder.
+ */
+export function isPathOrFileSkippedByScanner(
+  file: Pick<ProjectFile, 'path' | 'name' | 'size'>,
+  scanStats?: Partial<DiskScanStats>
+): boolean {
+  const cleanPath = normalizePath(file.path || file.name);
+  if (!cleanPath) return true;
+  const segs = cleanPath.split('/').filter(Boolean);
+  if (segs.length === 0) return true;
+
+  const fileName = segs[segs.length - 1];
+  const dirSegs = segs.slice(0, -1);
+
+  if (fileName === '.keep' || fileName.startsWith('.') || IGNORED_FILES.has(fileName)) {
+    return true;
+  }
+  if (dirSegs.some((seg) => seg.startsWith('.') || IGNORED_DIRS.has(seg))) {
+    return true;
+  }
+  if (dirSegs.length > MAX_SCAN_DEPTH) {
+    return true;
+  }
+  if ((file.size || 0) > MAX_SCAN_FILE_BYTES) {
+    return true;
+  }
+  if (scanStats?.skippedOversizedPaths?.includes(cleanPath)) {
+    return true;
+  }
+  return false;
+}
+
+function isFileChangedFromDisk(existing: ProjectFile, diskFile: ProjectFile): boolean {
+  if (existing.kind !== diskFile.kind) return true;
+  if (existing.kind === 'text') {
+    return (existing.content ?? '') !== (diskFile.content ?? '');
+  }
+  const existingBlobSize = existing.blob?.size;
+  const diskBlobSize = diskFile.blob?.size;
+  if (
+    existing.size !== diskFile.size ||
+    existing.mime !== diskFile.mime ||
+    (existingBlobSize !== undefined && diskBlobSize !== undefined && existingBlobSize !== diskBlobSize)
+  ) {
+    return true;
+  }
+  return existing.updatedAt !== diskFile.updatedAt;
+}
+
+/**
+ * Matches disk files to existing project files by normalized path, preserves existing IDs,
+ * and never schedules removal for files skipped by the scanner (or any unmatched files
+ * when the 400-file scan limit was hit).
+ */
+export function planPullFromLocalFolder(
+  existingFiles: ProjectFile[],
+  diskFiles: ProjectFile[],
+  scanStats: DiskScanStats
+): DiskPullPlan {
+  const existingByPath = new Map<string, ProjectFile>();
+  const previousById = new Map<string, ProjectFile>();
+
+  for (const f of existingFiles) {
+    previousById.set(f.id, f);
+    const key = normalizePath(f.path || f.name);
+    if (key && !existingByPath.has(key)) {
+      existingByPath.set(key, f);
+    }
+  }
+
+  const matchedExistingIds = new Set<string>();
+  const addedFiles: ProjectFile[] = [];
+  const changedFiles: ProjectFile[] = [];
+  const unchangedFiles: ProjectFile[] = [];
+  const nextFiles: ProjectFile[] = [];
+  const seenDiskPaths = new Set<string>();
+
+  for (const df of diskFiles) {
+    const key = normalizePath(df.path || df.name);
+    if (!key || seenDiskPaths.has(key)) continue;
+    seenDiskPaths.add(key);
+
+    const existing = existingByPath.get(key);
+    if (existing) {
+      matchedExistingIds.add(existing.id);
+      if (isFileChangedFromDisk(existing, df)) {
+        const merged: ProjectFile = {
+          ...df,
+          id: existing.id,
+          projectId: existing.projectId,
+          path: key,
+          name: getBaseName(key),
+          language: df.kind === 'text' ? detectLanguageFromName(key) : df.language,
+        };
+        changedFiles.push(merged);
+        nextFiles.push(merged);
+      } else {
+        unchangedFiles.push(existing);
+        nextFiles.push(existing);
+      }
+    } else {
+      const created: ProjectFile = {
+        ...df,
+        path: key,
+        name: getBaseName(key),
+      };
+      addedFiles.push(created);
+      nextFiles.push(created);
+    }
+  }
+
+  const removedFiles: ProjectFile[] = [];
+  const preservedSkippedFiles: ProjectFile[] = [];
+
+  for (const existing of existingFiles) {
+    if (matchedExistingIds.has(existing.id)) continue;
+    // Never delete files the scanner skips, nor unseen files when the 400-file cap was reached
+    if (scanStats.hitFileLimit || isPathOrFileSkippedByScanner(existing, scanStats)) {
+      preservedSkippedFiles.push(existing);
+      nextFiles.push(existing);
+    } else {
+      removedFiles.push(existing);
+    }
+  }
+
+  return {
+    addedFiles,
+    changedFiles,
+    unchangedFiles,
+    removedFiles,
+    preservedSkippedFiles,
+    nextFiles,
+    scanStats,
+    previousById,
+  };
+}
 
 export function isFileSystemAccessSupported(): boolean {
   return typeof window !== 'undefined' && 'showDirectoryPicker' in window;
@@ -46,22 +223,41 @@ async function readDirectoryRecursive(
   prefix: string,
   projectId: string,
   collected: ProjectFile[],
+  stats: DiskScanStats,
   depth = 0
 ): Promise<void> {
-  if (depth > 8 || collected.length > 400) return;
+  if (depth > MAX_SCAN_DEPTH) {
+    stats.hitDepthLimit = true;
+    stats.skippedDepthCount++;
+    return;
+  }
 
   for await (const [name, entry] of dirHandle.entries()) {
     if (entry.kind === 'directory') {
-      if (IGNORED_DIRS.has(name) || name.startsWith('.')) continue;
+      if (IGNORED_DIRS.has(name) || name.startsWith('.')) {
+        stats.skippedIgnoredDirCount++;
+        continue;
+      }
       const nextPrefix = prefix ? `${prefix}/${name}` : name;
-      await readDirectoryRecursive(entry, nextPrefix, projectId, collected, depth + 1);
+      await readDirectoryRecursive(entry, nextPrefix, projectId, collected, stats, depth + 1);
     } else if (entry.kind === 'file') {
-      if (IGNORED_FILES.has(name) || name.startsWith('.')) continue;
+      if (IGNORED_FILES.has(name) || name.startsWith('.')) {
+        stats.skippedHiddenCount++;
+        continue;
+      }
+      const relPath = normalizePath(prefix ? `${prefix}/${name}` : name);
+      if (collected.length >= MAX_SCAN_FILES) {
+        stats.hitFileLimit = true;
+        stats.skippedFileLimitCount++;
+        continue;
+      }
       const fileObj: File = await entry.getFile();
       // Skip oversized binaries > 50MB to protect IDB memory
-      if (fileObj.size > 50 * 1024 * 1024) continue;
+      if (fileObj.size > MAX_SCAN_FILE_BYTES) {
+        stats.skippedOversizedPaths.push(relPath);
+        continue;
+      }
 
-      const relPath = normalizePath(prefix ? `${prefix}/${name}` : name);
       const kind = detectFileKind(name);
       const id = `fs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -97,7 +293,7 @@ async function readDirectoryRecursive(
 
 export async function pickDirectoryAndImport(
   projectId: string
-): Promise<{ folderName: string; dirHandle: any; files: ProjectFile[] } | null> {
+): Promise<{ folderName: string; dirHandle: any; files: ProjectFile[]; stats: DiskScanStats } | null> {
   if (!isFileSystemAccessSupported()) {
     throw new Error('File System Access API is not supported in this browser.');
   }
@@ -111,23 +307,34 @@ export async function pickDirectoryAndImport(
   }
 
   const files: ProjectFile[] = [];
-  await readDirectoryRecursive(dirHandle, '', projectId, files);
+  const stats = createEmptyDiskScanStats();
+  await readDirectoryRecursive(dirHandle, '', projectId, files, stats);
 
   return {
     folderName: dirHandle.name || 'Linked Folder',
     dirHandle,
     files,
+    stats,
   };
+}
+
+export async function pullFilesFromDirectoryWithStats(
+  dirHandle: any,
+  projectId: string
+): Promise<{ files: ProjectFile[]; stats: DiskScanStats }> {
+  const ok = await verifyDirectoryPermission(dirHandle, false);
+  if (!ok) throw new Error('Folder read permission denied');
+  const files: ProjectFile[] = [];
+  const stats = createEmptyDiskScanStats();
+  await readDirectoryRecursive(dirHandle, '', projectId, files, stats);
+  return { files, stats };
 }
 
 export async function pullFilesFromDirectory(
   dirHandle: any,
   projectId: string
 ): Promise<ProjectFile[]> {
-  const ok = await verifyDirectoryPermission(dirHandle, false);
-  if (!ok) throw new Error('Folder read permission denied');
-  const files: ProjectFile[] = [];
-  await readDirectoryRecursive(dirHandle, '', projectId, files);
+  const { files } = await pullFilesFromDirectoryWithStats(dirHandle, projectId);
   return files;
 }
 
@@ -156,18 +363,18 @@ export async function createSubfolderOnDisk(dirHandle: any, folderPath: string):
   await resolveDirectoryForPath(dirHandle, segs, true);
 }
 
-export async function writeFileToDirectory(dirHandle: any, file: ProjectFile): Promise<void> {
-  if (!dirHandle || file.name === '.keep') return;
+export async function writeFileToDirectory(dirHandle: any, file: ProjectFile): Promise<boolean> {
+  if (!dirHandle || file.name === '.keep') return false;
   const ok = await verifyDirectoryPermission(dirHandle, true);
-  if (!ok) return;
+  if (!ok) return false;
 
   const cleanPath = normalizePath(file.path || file.name);
   const segs = cleanPath.split('/').filter(Boolean);
-  if (segs.length === 0) return;
+  if (segs.length === 0) return false;
 
   const fileName = segs.pop()!;
   const parentDir = await resolveDirectoryForPath(dirHandle, segs, true);
-  if (!parentDir) return;
+  if (!parentDir) return false;
 
   const fileHandle = await parentDir.getFileHandle(fileName, { create: true });
   const writable = await fileHandle.createWritable();
@@ -177,6 +384,7 @@ export async function writeFileToDirectory(dirHandle: any, file: ProjectFile): P
     await writable.write(file.content || '');
   }
   await writable.close();
+  return true;
 }
 
 export async function deletePathFromDirectory(dirHandle: any, relPath: string): Promise<void> {
